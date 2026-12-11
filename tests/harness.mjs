@@ -3,6 +3,11 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { M1_CORPUS } from "./m1_corpus.mjs";
+import { M2_CORPUS } from "./m2_corpus.mjs";
+import { runLinkTests } from "./link_tests.mjs";
+import { runLibcTests } from "./libc_tests.mjs";
+
+const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "build", "test_out");
@@ -13,7 +18,7 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const runtimeName = typeof Bun !== "undefined" ? `Bun ${Bun.version}` : `Node ${process.version}`;
 console.log(`[harness] runtime: ${runtimeName}`);
-console.log(`[harness] corpus size: ${M1_CORPUS.length} programs`);
+console.log(`[harness] corpus size: ${ALL_CORPUS.length} programs (${M1_CORPUS.length} M1 + ${M2_CORPUS.length} M2)`);
 
 let failures = 0;
 
@@ -36,7 +41,7 @@ async function runWasm(wasmPath) {
 }
 
 // 1. Differential Corpus (V-01, V-02, FR-WASM-01)
-for (const tc of M1_CORPUS) {
+for (const tc of ALL_CORPUS) {
     const cPath = path.join(OUT_DIR, `${tc.name}.c`);
     const wPath = path.join(OUT_DIR, `${tc.name}.wasm`);
     const clangPath = path.join(OUT_DIR, `${tc.name}_clang.wasm`);
@@ -100,6 +105,20 @@ checkDiag("undeclared", ["{FILE}", "-o", path.join(OUT_DIR, "d1.wasm")], "int f(
 checkDiag("bad_member", ["{FILE}", "-o", path.join(OUT_DIR, "d2.wasm")], "struct A { int x; };\nint f(void) { struct A a; return a.nope; }\n", "diag_member.c", ":2:36: error: no member with that name in struct or union");
 checkDiag("pp_error", ["{FILE}", "-o", path.join(OUT_DIR, "d3.wasm")], "#error custom stop\nint f(void) { return 0; }\n", "diag_pp.c", ":1:2: error: #error directive");
 checkDiag("cpp_refusal", ["{FILE}", "-o", path.join(OUT_DIR, "d4.wasm")], "int main() { return 0; }\n", "diag_cpp.cpp", "wasmicc: error: C++ is not included in this build; use wasmicc++");
+checkDiag("complex_err", ["{FILE}", "-o", path.join(OUT_DIR, "d5.wasm")], "_Complex double z;\n", "diag_complex.c", ":1:1: error: _Complex types are not supported");
+checkDiag("asm_err", ["{FILE}", "-o", path.join(OUT_DIR, "d6.wasm")], "void f(void) { asm(\"nop\"); }\n", "diag_asm.c", ":1:16: error: inline assembly is not supported");
+
+// 2b. wasmicc-specific documented D-03 check: sizeof(long double) == 8 (FR-CDEC-02)
+{
+    const cPath = path.join(OUT_DIR, "d03_ldbl.c");
+    const wPath = path.join(OUT_DIR, "d03_ldbl.wasm");
+    fs.writeFileSync(cPath, "#include <wasmicc.h>\nWASMICC_EXPORT(\"entry\") int entry(void) { return (int)sizeof(long double); }\n", "utf8");
+    execFileSync(WASMICC, [cPath, "-o", wPath]);
+    const res = await runWasm(wPath);
+    if (res.ret !== 8) {
+        fail(`D-03 sizeof(long double): expected 8, got ${res.ret}`);
+    }
+}
 
 // 3. Size & Compile-Speed Benchmarks (V-04, NFR-PERF-01, NFR-SIZE-07)
 const emptyC = path.join(OUT_DIR, "empty.c");
@@ -137,8 +156,11 @@ const medianMs = times[Math.floor(times.length / 2)];
 const benchSize = fs.statSync(benchW).size;
 console.log(`[bench] ${lineCount}-line C compile (CLI process median/10): ${medianMs.toFixed(2)} ms, output: ${benchSize} bytes`);
 
+await runLinkTests({ WASMICC, OUT_DIR, FEATURES, fail });
+await runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail });
+
 if (failures > 0) {
     console.error(`[harness] FAILED: ${failures} failure(s)`);
     process.exit(1);
 }
-console.log(`[harness] ALL PASSED (${M1_CORPUS.length} corpus + 4 diag + size/perf checks)`);
+console.log(`[harness] ALL PASSED (${ALL_CORPUS.length} corpus + 6 diag + link/CLI + libc + size/perf checks)`);
