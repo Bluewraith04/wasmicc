@@ -16,7 +16,7 @@ option_end()
 target("wasmicc_core")
     set_kind("static")
     add_includedirs("core", {public = true})
-    add_files("core/driver/*.c")
+    add_files("core/source/*.c", "core/pp/*.c", "core/ir/*.c", "core/wasm_emit/*.c", "core/driver/*.c")
     if has_config("WASMICC_WITH_CPP") then
         add_defines("WASMICC_WITH_CPP=1")
     else
@@ -35,6 +35,63 @@ target("wasmicc")
     set_kind("binary")
     add_deps("wasmicc_core", "wasmicc_c")
     add_files("cli/*.c")
+    if has_config("WASMICC_WITH_CPP") then
+        add_defines("WASMICC_WITH_CPP=1")
+    else
+        add_defines("WASMICC_WITH_CPP=0")
+    end
+    on_load(function (target)
+        ---@diagnostic disable-next-line: undefined-field
+        local tc = target:toolchain("zigcc")
+        if tc then
+            ---@diagnostic disable-next-line: redundant-parameter
+            target:set("toolset", "ld", tc:config("toolset_cc"))
+        end
+    end)
+target_end()
+
+target("wasmicc_tests")
+    set_kind("binary")
+    add_deps("wasmicc_core", "wasmicc_c")
+    add_files("tests/test_core_source.c")
+    if has_config("WASMICC_WITH_CPP") then
+        add_defines("WASMICC_WITH_CPP=1")
+    else
+        add_defines("WASMICC_WITH_CPP=0")
+    end
+    on_load(function (target)
+        ---@diagnostic disable-next-line: undefined-field
+        local tc = target:toolchain("zigcc")
+        if tc then
+            ---@diagnostic disable-next-line: redundant-parameter
+            target:set("toolset", "ld", tc:config("toolset_cc"))
+        end
+    end)
+target_end()
+
+target("wasmicc_pp_tests")
+    set_kind("binary")
+    add_deps("wasmicc_core", "wasmicc_c")
+    add_files("tests/test_core_pp.c")
+    if has_config("WASMICC_WITH_CPP") then
+        add_defines("WASMICC_WITH_CPP=1")
+    else
+        add_defines("WASMICC_WITH_CPP=0")
+    end
+    on_load(function (target)
+        ---@diagnostic disable-next-line: undefined-field
+        local tc = target:toolchain("zigcc")
+        if tc then
+            ---@diagnostic disable-next-line: redundant-parameter
+            target:set("toolset", "ld", tc:config("toolset_cc"))
+        end
+    end)
+target_end()
+
+target("wasmicc_c_tests")
+    set_kind("binary")
+    add_deps("wasmicc_core", "wasmicc_c")
+    add_files("tests/test_c_frontend.c")
     if has_config("WASMICC_WITH_CPP") then
         add_defines("WASMICC_WITH_CPP=1")
     else
