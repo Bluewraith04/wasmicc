@@ -201,9 +201,17 @@ typedef struct wasmicc_ir_reloc {
     uint32_t addend;
 } wasmicc_ir_reloc;
 
+typedef struct wasmicc_ir_frame_var {
+    const char *name;
+    uint32_t offset;
+    uint32_t size;
+    const char *type_name;
+} wasmicc_ir_frame_var;
+
 typedef struct wasmicc_ir_data_obj {
     uint32_t id;
     const char *name;
+    const char *type_name;
     int is_static;
     int is_extern;
     uint32_t align;
@@ -233,6 +241,9 @@ typedef struct wasmicc_ir_func {
     size_t local_cap;
 
     uint32_t frame_size;
+    wasmicc_ir_frame_var *frame_vars;
+    size_t frame_var_count;
+    size_t frame_var_cap;
 
     wasmicc_ir_op *ops;
     size_t op_count;
@@ -261,6 +272,8 @@ typedef struct wasmicc_ir_module {
     wasmicc_ir_sig *indirect_sigs;
     size_t indirect_sig_count;
     size_t indirect_sig_cap;
+
+    int debug_info;
 } wasmicc_ir_module;
 
 void wasmicc_ir_module_init(wasmicc_ir_module *mod, wasmicc_arena *arena);
@@ -320,6 +333,14 @@ uint32_t wasmicc_ir_add_data(
 
 uint32_t wasmicc_ir_func_add_local(wasmicc_ir_func *fn, wasmicc_ir_vtype ty);
 uint32_t wasmicc_ir_func_alloc_frame(wasmicc_ir_func *fn, uint32_t size, uint32_t align);
+void wasmicc_ir_func_add_frame_var(
+    wasmicc_ir_module *mod,
+    wasmicc_ir_func *fn,
+    const char *name,
+    uint32_t offset,
+    uint32_t size,
+    const char *type_name
+);
 
 void wasmicc_ir_emit(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind);
 void wasmicc_ir_emit_i32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, int32_t val);

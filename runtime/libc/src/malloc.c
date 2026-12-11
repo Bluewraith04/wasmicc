@@ -7,10 +7,16 @@ extern uint8_t __heap_base[];
 
 #define WASM_PAGE_BYTES 65536u
 #define ALLOC_ALIGN     16u
+#ifdef __WASMICC_DEBUG__
+#define WASMICC_HEAP_MAGIC 0x5741534Du
+#endif
 
 typedef struct wasmicc_blk_hdr {
     size_t size; /* payload bytes */
     int free;
+#ifdef __WASMICC_DEBUG__
+    uint32_t magic;
+#endif
     struct wasmicc_blk_hdr *next;
     struct wasmicc_blk_hdr *prev;
 } wasmicc_blk_hdr;
@@ -47,6 +53,9 @@ static void heap_init_if_needed(void)
     g_heap_head = (wasmicc_blk_hdr *)base;
     g_heap_head->size = (size_t)(mem_end - base - HDR_SIZE);
     g_heap_head->free = 1;
+#ifdef __WASMICC_DEBUG__
+    g_heap_head->magic = WASMICC_HEAP_MAGIC;
+#endif
     g_heap_head->next = NULL;
     g_heap_head->prev = NULL;
     g_heap_tail = g_heap_head;
@@ -77,6 +86,9 @@ static int heap_grow(size_t min_payload)
         blk = (wasmicc_blk_hdr *)new_start;
         blk->size = (size_t)(new_end - new_start - HDR_SIZE);
         blk->free = 1;
+#ifdef __WASMICC_DEBUG__
+        blk->magic = WASMICC_HEAP_MAGIC;
+#endif
         blk->next = NULL;
         blk->prev = g_heap_tail;
         if (g_heap_tail != NULL) {
@@ -96,6 +108,9 @@ static void split_block(wasmicc_blk_hdr *blk, size_t req_size)
         wasmicc_blk_hdr *rem = (wasmicc_blk_hdr *)((uint8_t *)blk + HDR_SIZE + req_size);
         rem->size = blk->size - req_size - HDR_SIZE;
         rem->free = 1;
+#ifdef __WASMICC_DEBUG__
+        rem->magic = WASMICC_HEAP_MAGIC;
+#endif
         rem->next = blk->next;
         rem->prev = blk;
         if (blk->next != NULL) {
@@ -139,12 +154,28 @@ void free(void *ptr)
 {
     wasmicc_blk_hdr *blk;
     if (ptr == NULL) return;
+#ifdef __WASMICC_DEBUG__
+    if (g_heap_head == NULL ||
+        (uintptr_t)ptr < (uintptr_t)g_heap_head + HDR_SIZE ||
+        (uintptr_t)ptr >= g_heap_end ||
+        (((uintptr_t)ptr) & (ALLOC_ALIGN - 1u)) != 0u) {
+        __builtin_trap();
+    }
+#endif
     blk = (wasmicc_blk_hdr *)((uint8_t *)ptr - HDR_SIZE);
+#ifdef __WASMICC_DEBUG__
+    if (blk->magic != WASMICC_HEAP_MAGIC || blk->free != 0) {
+        __builtin_trap();
+    }
+#endif
     blk->free = 1;
 
     if (blk->next != NULL && blk->next->free &&
         (uint8_t *)blk + HDR_SIZE + blk->size == (uint8_t *)blk->next) {
         wasmicc_blk_hdr *nx = blk->next;
+#ifdef __WASMICC_DEBUG__
+        nx->magic = 0u;
+#endif
         blk->size += HDR_SIZE + nx->size;
         blk->next = nx->next;
         if (nx->next != NULL) {
@@ -156,6 +187,9 @@ void free(void *ptr)
     if (blk->prev != NULL && blk->prev->free &&
         (uint8_t *)blk->prev + HDR_SIZE + blk->prev->size == (uint8_t *)blk) {
         wasmicc_blk_hdr *pv = blk->prev;
+#ifdef __WASMICC_DEBUG__
+        blk->magic = 0u;
+#endif
         pv->size += HDR_SIZE + blk->size;
         pv->next = blk->next;
         if (blk->next != NULL) {
@@ -239,3 +273,29 @@ void *aligned_alloc(size_t alignment, size_t size)
     ((void **)aligned)[-1] = p;
     return (void *)aligned;
 }
+
+#ifdef __WASMICC_DEBUG__
+size_t __wasmicc_heap_live_blocks(void)
+{
+    size_t count = 0u;
+    wasmicc_blk_hdr *cur;
+    for (cur = g_heap_head; cur != NULL; cur = cur->next) {
+        if (!cur->free) {
+            count++;
+        }
+    }
+    return count;
+}
+
+size_t __wasmicc_heap_live_bytes(void)
+{
+    size_t bytes = 0u;
+    wasmicc_blk_hdr *cur;
+    for (cur = g_heap_head; cur != NULL; cur = cur->next) {
+        if (!cur->free) {
+            bytes += cur->size;
+        }
+    }
+    return bytes;
+}
+#endif

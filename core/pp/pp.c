@@ -188,6 +188,9 @@ void wasmicc_pp_init(
     wasmicc_pp_define(pp, "__STDC_EMBED_NOT_FOUND__", "0");
     wasmicc_pp_define(pp, "__STDC_EMBED_FOUND__", "1");
     wasmicc_pp_define(pp, "__STDC_EMBED_EMPTY__", "2");
+    if (pp->opts.debug_info) {
+        wasmicc_pp_define(pp, "__WASMICC_DEBUG__", "1");
+    }
     wasmicc_pp_define(pp, "__BYTE_ORDER__", "1234");
     wasmicc_pp_define(pp, "__ORDER_LITTLE_ENDIAN__", "1234");
     wasmicc_pp_define(pp, "__ORDER_BIG_ENDIAN__", "4321");

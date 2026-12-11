@@ -182,6 +182,7 @@ static void emit_func_body(
     const uint32_t *func_table_slot,
     uint32_t data_end,
     uint32_t heap_base,
+    int debug_info,
     wasmicc_byte_buf *out_body
 )
 {
@@ -213,6 +214,17 @@ static void emit_func_body(
 
     /* Shadow stack prologue */
     if (has_frame) {
+        if (debug_info) {
+            buf_u8(&code, 0x23u); /* global.get 0 */
+            buf_uleb128(&code, 0u);
+            buf_u8(&code, 0x41u); /* i32.const (aligned_frame + 16) */
+            buf_sleb128_i32(&code, (int32_t)(aligned_frame + 16u));
+            buf_u8(&code, 0x49u); /* i32.lt_u */
+            buf_u8(&code, 0x04u); /* if void */
+            buf_u8(&code, 0x40u);
+            buf_u8(&code, 0x00u); /* unreachable */
+            buf_u8(&code, 0x0bu); /* end */
+        }
         buf_u8(&code, 0x23u); /* global.get 0 */
         buf_uleb128(&code, 0u);
         buf_u8(&code, 0x41u); /* i32.const */
@@ -852,7 +864,7 @@ int wasmicc_wasm_emit(
             if (!mod->funcs[i]->is_import) {
                 emit_func_body(
                     arena, mod->funcs[i], func_idx_map, indirect_type_idx,
-                    data_obj_addr, func_table_slot, data_end, heap_base, &sec);
+                    data_obj_addr, func_table_slot, data_end, heap_base, mod->debug_info, &sec);
             }
         }
         buf_section(&out, 10u, &sec);
@@ -870,6 +882,89 @@ int wasmicc_wasm_emit(
         buf_uleb128(&sec, (uint32_t)flat_data_len);
         buf_bytes(&sec, flat_data, flat_data_len);
         buf_section(&out, 11u, &sec);
+    }
+
+    /* 0. Debug custom sections (only when debug_info is enabled) */
+    if (mod->debug_info) {
+        /* Standard Wasm "name" section (subsection 1: function names) */
+        {
+            wasmicc_byte_buf sec;
+            wasmicc_byte_buf sub;
+            size_t named_cnt = 0u;
+            buf_init(&sec, arena, 256u);
+            buf_init(&sub, arena, 256u);
+            for (i = 0u; i < mod->func_count; ++i) {
+                if (mod->funcs[i]->name != NULL && mod->funcs[i]->name[0] != '\0') {
+                    named_cnt++;
+                }
+            }
+            buf_uleb128(&sub, (uint32_t)named_cnt);
+            for (i = 0u; i < mod->func_count; ++i) {
+                const wasmicc_ir_func *fn = mod->funcs[i];
+                if (fn->is_import && fn->name != NULL && fn->name[0] != '\0') {
+                    buf_uleb128(&sub, func_idx_map[i]);
+                    buf_str(&sub, fn->name);
+                }
+            }
+            for (i = 0u; i < mod->func_count; ++i) {
+                const wasmicc_ir_func *fn = mod->funcs[i];
+                if (!fn->is_import && fn->name != NULL && fn->name[0] != '\0') {
+                    buf_uleb128(&sub, func_idx_map[i]);
+                    buf_str(&sub, fn->name);
+                }
+            }
+            buf_str(&sec, "name");
+            buf_u8(&sec, 1u); /* subsection 1: function names */
+            buf_uleb128(&sec, (uint32_t)sub.len);
+            buf_bytes(&sec, sub.data, sub.len);
+            buf_section(&out, 0u, &sec);
+        }
+
+        /* Extensible "wasmicc.debug" section (globals + stack frames/vars) */
+        {
+            wasmicc_byte_buf sec;
+            uint32_t gcount = 0u;
+            buf_init(&sec, arena, 256u);
+            buf_str(&sec, "wasmicc.debug");
+            buf_u8(&sec, 'W'); buf_u8(&sec, 'D'); buf_u8(&sec, 'B'); buf_u8(&sec, 'G');
+            buf_u8(&sec, 1u); buf_u8(&sec, 0u); buf_u8(&sec, 0u); buf_u8(&sec, 0u); /* version 1 */
+
+            for (i = 0u; i < mod->data_obj_count; ++i) {
+                const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
+                if (!obj->is_extern && obj->name != NULL && obj->name[0] != '\0') {
+                    gcount++;
+                }
+            }
+            buf_uleb128(&sec, gcount);
+            for (i = 0u; i < mod->data_obj_count; ++i) {
+                const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
+                if (!obj->is_extern && obj->name != NULL && obj->name[0] != '\0') {
+                    buf_str(&sec, obj->name);
+                    buf_uleb128(&sec, data_obj_addr != NULL ? data_obj_addr[i] : 0u);
+                    buf_uleb128(&sec, obj->size);
+                    buf_str(&sec, obj->type_name != NULL ? obj->type_name : "");
+                }
+            }
+
+            buf_uleb128(&sec, (uint32_t)num_defined);
+            for (i = 0u; i < mod->func_count; ++i) {
+                const wasmicc_ir_func *fn = mod->funcs[i];
+                size_t fv;
+                if (fn->is_import) continue;
+                buf_uleb128(&sec, func_idx_map[i]);
+                buf_str(&sec, fn->name != NULL ? fn->name : "");
+                buf_uleb128(&sec, fn->frame_size);
+                buf_uleb128(&sec, (uint32_t)fn->frame_var_count);
+                for (fv = 0u; fv < fn->frame_var_count; ++fv) {
+                    const wasmicc_ir_frame_var *v = &fn->frame_vars[fv];
+                    buf_str(&sec, v->name != NULL ? v->name : "");
+                    buf_uleb128(&sec, v->offset);
+                    buf_uleb128(&sec, v->size);
+                    buf_str(&sec, v->type_name != NULL ? v->type_name : "");
+                }
+            }
+            buf_section(&out, 0u, &sec);
+        }
     }
 
     *out_bytes = out.data;

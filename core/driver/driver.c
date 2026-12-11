@@ -128,6 +128,7 @@ int wasmicc_driver_run(
     int preprocess_only = 0;
     int compile_only = 0;
     int debug_info = 0;
+    int trap_signed_overflow = 0;
     uint32_t max_errors = 0u;
     int i;
 
@@ -229,6 +230,11 @@ int wasmicc_driver_run(
         }
         if (strcmp(arg, "--sysroot") == 0 && i + 1 < argc) {
             sysroot = argv[++i];
+            continue;
+        }
+        if (strcmp(arg, "-ftrapv") == 0 ||
+            strcmp(arg, "-fsanitize=signed-integer-overflow") == 0) {
+            trap_signed_overflow = 1;
             continue;
         }
         if (strncmp(arg, "-ferror-limit=", 14) == 0) {
@@ -363,6 +369,7 @@ int wasmicc_driver_run(
             req.undefine_count = undef_count;
             req.std_name = std_name;
             req.debug_info = debug_info;
+            req.trap_signed_overflow = trap_signed_overflow;
             req.preprocess_only = preprocess_only;
             req.write_fn = host != NULL ? host->write : NULL;
             req.write_user_data = host != NULL ? host->user_data : NULL;

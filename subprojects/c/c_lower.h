@@ -10,6 +10,8 @@ int wasmicc_c_lower(
     wasmicc_arena *arena,
     wasmicc_diag_list *diags,
     const wasmicc_c_tu *tu,
+    int debug_info,
+    int trap_signed_overflow,
     wasmicc_ir_module *out_mod
 );
 

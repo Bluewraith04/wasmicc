@@ -424,11 +424,16 @@ int wasmicc_link(
     for (m = 0u; m < input_count; ++m) {
         const wasmicc_ir_module *mod = inputs[m].mod;
         if (mod == NULL) continue;
+        if (mod->debug_info) out_mod->debug_info = 1;
         for (i = 0u; i < mod->data_obj_count; ++i) {
             const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
             if (!obj->is_extern && data_reach[m][i]) {
-                data_remap[m][i] = wasmicc_ir_add_data_obj(
+                uint32_t ndid = wasmicc_ir_add_data_obj(
                     out_mod, obj->name, obj->is_static, 0, obj->bytes, obj->size, obj->align);
+                data_remap[m][i] = ndid;
+                if (ndid < out_mod->data_obj_count) {
+                    out_mod->data_objs[ndid].type_name = obj->type_name;
+                }
             }
         }
         for (i = 0u; i < mod->indirect_sig_count; ++i) {
@@ -450,7 +455,14 @@ int wasmicc_link(
                     fn->param_types, fn->param_count, fn->ret_type);
             }
             if (nfn != NULL) {
+                size_t fvi;
                 nfn->is_static = fn->is_static;
+                for (fvi = 0u; fvi < fn->frame_var_count; ++fvi) {
+                    wasmicc_ir_func_add_frame_var(
+                        out_mod, nfn, fn->frame_vars[fvi].name,
+                        fn->frame_vars[fvi].offset, fn->frame_vars[fvi].size,
+                        fn->frame_vars[fvi].type_name);
+                }
                 func_remap[m][i] = nfn->index;
             }
         }

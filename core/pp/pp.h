@@ -18,6 +18,7 @@ typedef struct wasmicc_pp_opts {
     const char *const *include_dirs;
     size_t include_dir_count;
     const char *std_name;
+    int debug_info;
 } wasmicc_pp_opts;
 
 typedef struct wasmicc_macro wasmicc_macro;

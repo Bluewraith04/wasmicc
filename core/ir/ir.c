@@ -242,6 +242,38 @@ uint32_t wasmicc_ir_func_alloc_frame(wasmicc_ir_func *fn, uint32_t size, uint32_
     return off;
 }
 
+void wasmicc_ir_func_add_frame_var(
+    wasmicc_ir_module *mod,
+    wasmicc_ir_func *fn,
+    const char *name,
+    uint32_t offset,
+    uint32_t size,
+    const char *type_name
+)
+{
+    wasmicc_ir_frame_var *fv;
+    if (mod == NULL || mod->arena == NULL || fn == NULL || name == NULL) {
+        return;
+    }
+    if (fn->frame_var_count == fn->frame_var_cap) {
+        size_t nc = fn->frame_var_cap == 0u ? 8u : fn->frame_var_cap * 2u;
+        wasmicc_ir_frame_var *nf = (wasmicc_ir_frame_var *)wasmicc_arena_alloc(
+            mod->arena, nc * sizeof(wasmicc_ir_frame_var));
+        if (nf == NULL) return;
+        if (fn->frame_var_count > 0u) {
+            memcpy(nf, fn->frame_vars, fn->frame_var_count * sizeof(wasmicc_ir_frame_var));
+        }
+        fn->frame_vars = nf;
+        fn->frame_var_cap = nc;
+    }
+    fv = &fn->frame_vars[fn->frame_var_count++];
+    fv->name = wasmicc_arena_strndup(mod->arena, name, strlen(name));
+    fv->offset = offset;
+    fv->size = size;
+    fv->type_name = type_name != NULL
+        ? wasmicc_arena_strndup(mod->arena, type_name, strlen(type_name)) : NULL;
+}
+
 static void wasmicc_ir_push_op(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op op)
 {
     if (mod == NULL || mod->arena == NULL || fn == NULL) {
