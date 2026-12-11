@@ -210,6 +210,16 @@ int wasmicc_driver_run(
         }
         if (strncmp(arg, "-std=", 5) == 0) {
             std_name = arg + 5;
+            if (strcmp(std_name, "c99") != 0 && strcmp(std_name, "gnu99") != 0 &&
+                strcmp(std_name, "c11") != 0 && strcmp(std_name, "gnu11") != 0 &&
+                strcmp(std_name, "c17") != 0 && strcmp(std_name, "c18") != 0 &&
+                strcmp(std_name, "gnu17") != 0 && strcmp(std_name, "c23") != 0 &&
+                strcmp(std_name, "gnu23") != 0) {
+                wasmicc_write_str(host, 1, "wasmicc: error: unknown language standard '");
+                wasmicc_write_str(host, 1, std_name);
+                wasmicc_write_str(host, 1, "'\n");
+                return 1;
+            }
             continue;
         }
         if (strncmp(arg, "--sysroot=", 10) == 0) {

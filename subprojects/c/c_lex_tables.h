@@ -54,7 +54,10 @@ typedef enum wasmicc_c_kw_id {
     WASMICC_CKW_C23_NULLPTR,
     WASMICC_CKW_C23_TYPEOF,
     WASMICC_CKW_C23_TYPEOF_UNQUAL,
-    WASMICC_CKW_C23_CONSTEXPR
+    WASMICC_CKW_C23_CONSTEXPR,
+    WASMICC_CKW_C23_STATIC_ASSERT,
+    WASMICC_CKW_C23_ALIGNAS,
+    WASMICC_CKW_C23_ALIGNOF
 } wasmicc_c_kw_id;
 
 typedef enum wasmicc_c_punct_id {

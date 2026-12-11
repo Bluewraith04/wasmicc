@@ -49,8 +49,12 @@ static const wasmicc_kw_entry wasmicc_c_keywords[] = {
     {"false", WASMICC_CKW_C23_FALSE},
     {"nullptr", WASMICC_CKW_C23_NULLPTR},
     {"typeof", WASMICC_CKW_C23_TYPEOF},
+    {"typeof_unqual", WASMICC_CKW_C23_TYPEOF_UNQUAL},
     {"typeof_unqualified", WASMICC_CKW_C23_TYPEOF_UNQUAL},
-    {"constexpr", WASMICC_CKW_C23_CONSTEXPR}
+    {"constexpr", WASMICC_CKW_C23_CONSTEXPR},
+    {"static_assert", WASMICC_CKW_C23_STATIC_ASSERT},
+    {"alignas", WASMICC_CKW_C23_ALIGNAS},
+    {"alignof", WASMICC_CKW_C23_ALIGNOF}
 };
 
 static const wasmicc_punct_entry wasmicc_c_punctuators[] = {

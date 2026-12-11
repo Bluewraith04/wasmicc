@@ -26,6 +26,7 @@ static int wasmicc_c_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_mo
     opts.tables = wasmicc_c_lex_tables();
     opts.include_dirs = req->include_dirs;
     opts.include_dir_count = req->include_dir_count;
+    opts.std_name = req->std_name;
     wasmicc_pp_init(&pp, req->arena, req->src, req->diags, &opts);
 
     for (i = 0u; i < req->define_count; ++i) {
@@ -44,7 +45,7 @@ static int wasmicc_c_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_mo
         return 1;
     }
 
-    if (!wasmicc_c_parse(req->arena, req->diags, toks, tok_count, &tu)) {
+    if (!wasmicc_c_parse(req->arena, req->diags, toks, tok_count, req->std_name, &tu)) {
         return 0;
     }
 

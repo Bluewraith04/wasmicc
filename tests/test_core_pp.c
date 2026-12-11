@@ -249,12 +249,80 @@ static void test_includes_once_and_limits(void)
     wasmicc_arena_destroy(&arena);
 }
 
+static void test_c23_pp_and_std(void)
+{
+    static const vfs_entry files[] = {
+        {"inc/blob.bin", "ABC"},
+        {"inc/empty.bin", ""},
+        {NULL, NULL}
+    };
+    wasmicc_arena arena;
+    wasmicc_source_mgr src;
+    wasmicc_diag_list diags;
+    wasmicc_loader loader;
+    wasmicc_pp pp;
+    wasmicc_pp_opts opts;
+    wasmicc_file_id fid;
+    wasmicc_tok *toks = NULL;
+    size_t count = 0u;
+    dump_buf out;
+    const char code[] =
+        "#if __has_include(<stdint.h>) && !__has_include(\"missing.h\")\n"
+        "int has_inc = 1;\n"
+        "#endif\n"
+        "#if __has_embed(\"inc/blob.bin\") == 1 && __has_embed(\"inc/empty.bin\") == 2 && __has_embed(\"none.bin\") == 0\n"
+        "int has_emb = 1;\n"
+        "#endif\n"
+        "#if __has_c_attribute(deprecated) >= 201904L && __has_c_attribute(nodiscard) >= 202003L && !__has_c_attribute(nonexistent)\n"
+        "int has_attr = 1;\n"
+        "#endif\n"
+        "#if true && !false && (0b1010 == 10) && (1'000 == 1000)\n"
+        "int c23_if = 1;\n"
+        "#endif\n"
+        "const unsigned char data[] = {\n"
+        "#embed \"inc/blob.bin\" limit(2) prefix(99,) suffix(, 0)\n"
+        "};\n"
+        "const unsigned char emp[] = {\n"
+        "#embed \"inc/empty.bin\" if_empty(42)\n"
+        "};\n"
+        "long ver = __STDC_VERSION__;\n";
+
+    loader.read_file = vfs_read_file;
+    loader.user_data = (void *)files;
+
+    wasmicc_arena_init(&arena, 0u);
+    wasmicc_source_init(&src, &arena, &loader);
+    wasmicc_diag_init(&diags, &arena, 0u);
+    memset(&opts, 0, sizeof(opts));
+    opts.tables = wasmicc_c_lex_tables();
+    opts.std_name = "c23";
+    wasmicc_pp_init(&pp, &arena, &src, &diags, &opts);
+
+    fid = wasmicc_source_add_buffer(&src, "c23pp.c", code, sizeof(code) - 1u);
+    TEST_ASSERT(wasmicc_pp_process_file(&pp, fid, &toks, &count) == 1);
+
+    out.len = 0u;
+    out.data[0] = '\0';
+    wasmicc_pp_dump(toks, count, dump_write, &out);
+
+    TEST_ASSERT(strstr(out.data, "int has_inc = 1;") != NULL);
+    TEST_ASSERT(strstr(out.data, "int has_emb = 1;") != NULL);
+    TEST_ASSERT(strstr(out.data, "int has_attr = 1;") != NULL);
+    TEST_ASSERT(strstr(out.data, "int c23_if = 1;") != NULL);
+    TEST_ASSERT(strstr(out.data, "99, 65, 66, 0") != NULL);
+    TEST_ASSERT(strstr(out.data, "42") != NULL);
+    TEST_ASSERT(strstr(out.data, "202311L") != NULL);
+
+    wasmicc_arena_destroy(&arena);
+}
+
 int main(void)
 {
     test_lexer_tables_and_splices();
     test_macros_and_dump();
     test_conditionals_and_predefined();
     test_includes_once_and_limits();
+    test_c23_pp_and_std();
 
     if (g_failures != 0) {
         fprintf(stderr, "wasmicc_pp_tests: %d failure(s)\n", g_failures);

@@ -39,6 +39,9 @@ typedef struct wasmicc_c_parser {
     uint32_t next_local_idx;
     int loop_depth;
     int break_depth;
+    int c23_keywords;
+    int cur_is_constexpr;
+    uint32_t cur_explicit_align;
 } wasmicc_c_parser;
 
 /* ---------- Token helpers ---------- */
@@ -252,9 +255,21 @@ static wasmicc_c_expr *parse_expr(wasmicc_c_parser *p);
 static wasmicc_c_expr *parse_assign(wasmicc_c_parser *p);
 static wasmicc_c_stmt *parse_stmt(wasmicc_c_parser *p);
 
+static int at_cxx_attr(const wasmicc_c_parser *p)
+{
+    return at_punct(p, WASMICC_CPUNCT_LBRACKET) &&
+           peek_at(p, 1u)->kind == WASMICC_TOK_PUNCT &&
+           peek_at(p, 1u)->subkind == WASMICC_CPUNCT_LBRACKET;
+}
+
+static void parse_static_assert(wasmicc_c_parser *p);
+
 static int is_type_start(const wasmicc_c_parser *p)
 {
     const wasmicc_tok *t = peek(p);
+    if (at_cxx_attr(p)) {
+        return 1;
+    }
     if (t->kind == WASMICC_TOK_KEYWORD) {
         switch (t->subkind) {
         case WASMICC_CKW_VOID:
@@ -280,6 +295,12 @@ static int is_type_start(const wasmicc_c_parser *p)
         case WASMICC_CKW_INLINE:
         case WASMICC_CKW_AUTO:
         case WASMICC_CKW_REGISTER:
+        case WASMICC_CKW_ALIGNAS:
+        case WASMICC_CKW_C23_ALIGNAS:
+        case WASMICC_CKW_NORETURN:
+        case WASMICC_CKW_C23_CONSTEXPR:
+        case WASMICC_CKW_C23_TYPEOF:
+        case WASMICC_CKW_C23_TYPEOF_UNQUAL:
             return 1;
         default:
             return 0;
@@ -292,7 +313,7 @@ static int is_type_start(const wasmicc_c_parser *p)
     return 0;
 }
 
-/* ---------- __attribute__((...)) parsing ---------- */
+/* ---------- __attribute__((...)) and [[...]] parsing ---------- */
 
 static char *unquote_str(wasmicc_arena *arena, const wasmicc_tok *t)
 {
@@ -304,36 +325,60 @@ static char *unquote_str(wasmicc_arena *arena, const wasmicc_tok *t)
 
 static void parse_attributes(wasmicc_c_parser *p, wasmicc_c_attrs *attrs)
 {
-    while (peek(p)->kind == WASMICC_TOK_IDENT && strcmp(peek(p)->text, "__attribute__") == 0) {
-        advance(p);
-        if (!match_punct(p, WASMICC_CPUNCT_LPAREN)) {
-            continue;
-        }
-        if (!match_punct(p, WASMICC_CPUNCT_LPAREN)) {
-            continue;
-        }
-        while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RPAREN)) {
-            const wasmicc_tok *attr_name = advance(p);
-            if (match_punct(p, WASMICC_CPUNCT_LPAREN)) {
-                const wasmicc_tok *arg = peek(p);
-                if (attr_name->kind == WASMICC_TOK_IDENT && arg->kind == WASMICC_TOK_STR_LIT) {
-                    if (strcmp(attr_name->text, "export_name") == 0) {
-                        attrs->export_name = unquote_str(p->arena, arg);
-                    } else if (strcmp(attr_name->text, "import_module") == 0) {
-                        attrs->import_module = unquote_str(p->arena, arg);
-                    } else if (strcmp(attr_name->text, "import_name") == 0) {
-                        attrs->import_name = unquote_str(p->arena, arg);
-                    }
-                }
-                while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RPAREN)) {
-                    advance(p);
-                }
-                match_punct(p, WASMICC_CPUNCT_RPAREN);
+    for (;;) {
+        if (peek(p)->kind == WASMICC_TOK_IDENT && strcmp(peek(p)->text, "__attribute__") == 0) {
+            advance(p);
+            if (!match_punct(p, WASMICC_CPUNCT_LPAREN)) {
+                continue;
             }
-            match_punct(p, WASMICC_CPUNCT_COMMA);
+            if (!match_punct(p, WASMICC_CPUNCT_LPAREN)) {
+                continue;
+            }
+            while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RPAREN)) {
+                const wasmicc_tok *attr_name = advance(p);
+                if (match_punct(p, WASMICC_CPUNCT_LPAREN)) {
+                    const wasmicc_tok *arg = peek(p);
+                    if (attrs != NULL && attr_name->kind == WASMICC_TOK_IDENT && arg->kind == WASMICC_TOK_STR_LIT) {
+                        if (strcmp(attr_name->text, "export_name") == 0) {
+                            attrs->export_name = unquote_str(p->arena, arg);
+                        } else if (strcmp(attr_name->text, "import_module") == 0) {
+                            attrs->import_module = unquote_str(p->arena, arg);
+                        } else if (strcmp(attr_name->text, "import_name") == 0) {
+                            attrs->import_name = unquote_str(p->arena, arg);
+                        }
+                    }
+                    while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RPAREN)) {
+                        advance(p);
+                    }
+                    match_punct(p, WASMICC_CPUNCT_RPAREN);
+                }
+                match_punct(p, WASMICC_CPUNCT_COMMA);
+            }
+            match_punct(p, WASMICC_CPUNCT_RPAREN);
+            match_punct(p, WASMICC_CPUNCT_RPAREN);
+            continue;
         }
-        match_punct(p, WASMICC_CPUNCT_RPAREN);
-        match_punct(p, WASMICC_CPUNCT_RPAREN);
+        if (at_cxx_attr(p)) {
+            int depth = 0;
+            advance(p); /* '[' */
+            advance(p); /* '[' */
+            while (!at_eof(p)) {
+                if (at_punct(p, WASMICC_CPUNCT_LPAREN)) {
+                    depth++;
+                } else if (at_punct(p, WASMICC_CPUNCT_RPAREN)) {
+                    if (depth > 0) depth--;
+                } else if (depth == 0 && at_punct(p, WASMICC_CPUNCT_RBRACKET) &&
+                           peek_at(p, 1u)->kind == WASMICC_TOK_PUNCT &&
+                           peek_at(p, 1u)->subkind == WASMICC_CPUNCT_RBRACKET) {
+                    advance(p);
+                    advance(p);
+                    break;
+                }
+                advance(p);
+            }
+            continue;
+        }
+        break;
     }
 }
 
@@ -399,8 +444,36 @@ static int eval_const_expr(const wasmicc_c_expr *e, int64_t *out)
         case WASMICC_CBIN_LOGOR:  *out = (l != 0 || r != 0); return 1;
         default: return 0;
         }
+    case WASMICC_CEXPR_IDENT:
+        if (e->as.ident.sym != NULL && e->as.ident.sym->has_const_int) {
+            *out = e->as.ident.sym->const_int_val;
+            return 1;
+        }
+        return 0;
     default:
         return 0;
+    }
+}
+
+static void parse_static_assert(wasmicc_c_parser *p)
+{
+    wasmicc_c_expr *ce;
+    int64_t val = 0;
+    expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '(' after 'static_assert'", "insert '('");
+    ce = parse_assign(p);
+    if (!eval_const_expr(ce, &val)) {
+        error_at(p, ce->span, "static assertion expression is not an integer constant expression", NULL);
+        val = 1;
+    }
+    if (match_punct(p, WASMICC_CPUNCT_COMMA)) {
+        while (peek(p)->kind == WASMICC_TOK_STR_LIT) {
+            advance(p);
+        }
+    }
+    expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')' in static_assert", "insert ')'");
+    expect_punct(p, WASMICC_CPUNCT_SEMI, "expected ';' after static_assert", "insert ';'");
+    if (val == 0) {
+        error_at(p, ce->span, "static assertion failed", NULL);
     }
 }
 
@@ -411,6 +484,7 @@ static const wasmicc_c_type *parse_struct_or_union(wasmicc_c_parser *p, int is_u
     const char *tag = NULL;
     wasmicc_c_type *ty = NULL;
 
+    parse_attributes(p, NULL);
     if (peek(p)->kind == WASMICC_TOK_IDENT) {
         tag = advance(p)->text;
         ty = lookup_tag(p, tag);
@@ -429,9 +503,40 @@ static const wasmicc_c_type *parse_struct_or_union(wasmicc_c_parser *p, int is_u
         }
 
         while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RBRACE)) {
-            const wasmicc_c_type *base = parse_type_specifiers(p, NULL, NULL, NULL);
+            const wasmicc_c_type *base;
+            uint32_t field_align;
+
+            parse_attributes(p, NULL);
+            if (match_kw(p, WASMICC_CKW_STATIC_ASSERT) || match_kw(p, WASMICC_CKW_C23_STATIC_ASSERT)) {
+                parse_static_assert(p);
+                continue;
+            }
+            base = parse_type_specifiers(p, NULL, NULL, NULL);
+            field_align = p->cur_explicit_align;
             if (base == NULL) {
                 advance(p);
+                continue;
+            }
+            if (at_punct(p, WASMICC_CPUNCT_SEMI) &&
+                (base->kind == WASMICC_CTYPE_STRUCT || base->kind == WASMICC_CTYPE_UNION)) {
+                if (fcount == fcap) {
+                    size_t nc = fcap == 0u ? 8u : fcap * 2u;
+                    wasmicc_c_field *nf = (wasmicc_c_field *)wasmicc_arena_alloc(
+                        p->arena, nc * sizeof(wasmicc_c_field));
+                    if (nf != NULL) {
+                        if (fcount > 0u) memcpy(nf, fields, fcount * sizeof(wasmicc_c_field));
+                        fields = nf;
+                        fcap = nc;
+                    }
+                }
+                if (fields != NULL) {
+                    memset(&fields[fcount], 0, sizeof(wasmicc_c_field));
+                    fields[fcount].type = base;
+                    fields[fcount].explicit_align = field_align;
+                    fields[fcount].is_anon = 1;
+                    fcount++;
+                }
+                advance(p); /* ';' */
                 continue;
             }
             for (;;) {
@@ -451,12 +556,10 @@ static const wasmicc_c_type *parse_struct_or_union(wasmicc_c_parser *p, int is_u
                     fields = nf;
                     fcap = nc;
                 }
+                memset(&fields[fcount], 0, sizeof(wasmicc_c_field));
                 fields[fcount].name = fname;
                 fields[fcount].type = fty;
-                fields[fcount].offset = 0u;
-                fields[fcount].is_bitfield = 0;
-                fields[fcount].bit_width = 0u;
-                fields[fcount].bit_offset = 0u;
+                fields[fcount].explicit_align = field_align;
                 if (match_punct(p, WASMICC_CPUNCT_COLON)) {
                     wasmicc_c_expr *bw_expr = parse_assign(p);
                     int64_t bw = 0;
@@ -476,9 +579,9 @@ static const wasmicc_c_type *parse_struct_or_union(wasmicc_c_parser *p, int is_u
         }
         expect_punct(p, WASMICC_CPUNCT_RBRACE, "expected '}'", "insert '}'");
         if (is_union) {
-            wasmicc_c_type_layout_union(ty, fields, fcount);
+            wasmicc_c_type_layout_union_arena(p->arena, ty, fields, fcount);
         } else {
-            wasmicc_c_type_layout_struct(ty, fields, fcount);
+            wasmicc_c_type_layout_struct_arena(p->arena, ty, fields, fcount);
         }
         return ty;
     }
@@ -507,9 +610,17 @@ static const wasmicc_c_type *parse_type_specifiers(
     if (out_is_static) *out_is_static = 0;
     if (out_is_extern) *out_is_extern = 0;
     if (out_is_typedef) *out_is_typedef = 0;
+    p->cur_is_constexpr = 0;
+    p->cur_explicit_align = 0u;
 
     for (;;) {
-        const wasmicc_tok *t = peek(p);
+        const wasmicc_tok *t;
+        if (at_cxx_attr(p)) {
+            parse_attributes(p, NULL);
+            saw_any = 1;
+            continue;
+        }
+        t = peek(p);
         if (t->kind == WASMICC_TOK_KEYWORD) {
             switch (t->subkind) {
             case WASMICC_CKW_STATIC:
@@ -521,13 +632,60 @@ static const wasmicc_c_type *parse_type_specifiers(
             case WASMICC_CKW_TYPEDEF:
                 if (out_is_typedef) *out_is_typedef = 1;
                 advance(p); saw_any = 1; continue;
+            case WASMICC_CKW_C23_CONSTEXPR:
+                p->cur_is_constexpr = 1;
+                advance(p); saw_any = 1; continue;
             case WASMICC_CKW_CONST:
             case WASMICC_CKW_VOLATILE:
             case WASMICC_CKW_RESTRICT:
             case WASMICC_CKW_INLINE:
             case WASMICC_CKW_REGISTER:
             case WASMICC_CKW_AUTO:
+            case WASMICC_CKW_NORETURN:
                 advance(p); saw_any = 1; continue;
+            case WASMICC_CKW_ALIGNAS:
+            case WASMICC_CKW_C23_ALIGNAS: {
+                int saved_ce = p->cur_is_constexpr;
+                uint32_t saved_al = p->cur_explicit_align;
+                uint32_t al = 0u;
+                advance(p);
+                expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '(' after 'alignas'", "insert '('");
+                if (is_type_start(p)) {
+                    const wasmicc_c_type *aty = parse_typename(p);
+                    al = aty != NULL ? aty->align : 1u;
+                } else {
+                    wasmicc_c_expr *ae = parse_assign(p);
+                    int64_t av = 0;
+                    if (!eval_const_expr(ae, &av) || av < 0) {
+                        error_at(p, ae->span, "invalid alignment in 'alignas'", NULL);
+                    } else {
+                        al = (uint32_t)av;
+                    }
+                }
+                expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')' after 'alignas'", "insert ')'");
+                p->cur_is_constexpr = saved_ce;
+                p->cur_explicit_align = al > saved_al ? al : saved_al;
+                saw_any = 1;
+                continue;
+            }
+            case WASMICC_CKW_C23_TYPEOF:
+            case WASMICC_CKW_C23_TYPEOF_UNQUAL: {
+                int saved_ce = p->cur_is_constexpr;
+                uint32_t saved_al = p->cur_explicit_align;
+                advance(p);
+                expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '(' after 'typeof'", "insert '('");
+                if (is_type_start(p)) {
+                    user_ty = parse_typename(p);
+                } else {
+                    wasmicc_c_expr *te = parse_expr(p);
+                    user_ty = te != NULL ? te->type : wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+                }
+                expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')' after 'typeof'", "insert ')'");
+                p->cur_is_constexpr = saved_ce;
+                p->cur_explicit_align = saved_al;
+                saw_any = 1;
+                continue;
+            }
             case WASMICC_CKW_VOID:
                 is_void = 1; advance(p); saw_any = 1; continue;
             case WASMICC_CKW_BOOL_KW:
@@ -932,6 +1090,21 @@ static int parse_c_escape(const char *s, size_t len, size_t *io_pos)
         *io_pos = i;
         return (int)(v & 0xffu);
     }
+    case 'u':
+    case 'U': {
+        unsigned int digits = (ch == 'u') ? 4u : 8u;
+        unsigned int v = 0u;
+        unsigned int d;
+        for (d = 0u; d < digits && i < len; ++d, ++i) {
+            unsigned char c = (unsigned char)s[i];
+            if (c >= '0' && c <= '9') v = (v << 4) | (unsigned int)(c - '0');
+            else if (c >= 'a' && c <= 'f') v = (v << 4) | (unsigned int)(10 + c - 'a');
+            else if (c >= 'A' && c <= 'F') v = (v << 4) | (unsigned int)(10 + c - 'A');
+            else break;
+        }
+        *io_pos = i;
+        return (int)v;
+    }
     default:
         if (ch >= '0' && ch <= '7') {
             unsigned int v = (unsigned int)(ch - '0');
@@ -949,21 +1122,105 @@ static int parse_c_escape(const char *s, size_t len, size_t *io_pos)
     }
 }
 
-static const char *unescape_c_str(wasmicc_arena *arena, const char *s, size_t len, size_t *out_len)
+static uint32_t next_literal_cp(const char *s, size_t len, size_t *io_pos)
 {
-    char *buf = (char *)wasmicc_arena_alloc(arena, len + 1u);
-    size_t pos = 0u;
-    size_t i = 0u;
-    if (buf == NULL) {
-        if (out_len != NULL) *out_len = 0u;
-        return "";
+    size_t i = *io_pos;
+    unsigned char c;
+    if (i >= len) return 0u;
+    if (s[i] == '\\') {
+        return (uint32_t)parse_c_escape(s, len, io_pos);
     }
-    while (i < len) {
-        buf[pos++] = (char)parse_c_escape(s, len, &i);
+    c = (unsigned char)s[i++];
+    if (c < 0x80u) {
+        *io_pos = i;
+        return c;
     }
-    buf[pos] = '\0';
-    if (out_len != NULL) *out_len = pos;
-    return buf;
+    if ((c & 0xe0u) == 0xc0u && i < len) {
+        uint32_t cp = ((uint32_t)(c & 0x1fu) << 6) | (uint32_t)(s[i++] & 0x3fu);
+        *io_pos = i;
+        return cp;
+    }
+    if ((c & 0xf0u) == 0xe0u && i + 1u < len) {
+        uint32_t cp = ((uint32_t)(c & 0x0fu) << 12) |
+                      ((uint32_t)(s[i] & 0x3fu) << 6) |
+                      (uint32_t)(s[i + 1u] & 0x3fu);
+        *io_pos = i + 2u;
+        return cp;
+    }
+    if ((c & 0xf8u) == 0xf0u && i + 2u < len) {
+        uint32_t cp = ((uint32_t)(c & 0x07u) << 18) |
+                      ((uint32_t)(s[i] & 0x3fu) << 12) |
+                      ((uint32_t)(s[i + 1u] & 0x3fu) << 6) |
+                      (uint32_t)(s[i + 2u] & 0x3fu);
+        *io_pos = i + 3u;
+        return cp;
+    }
+    *io_pos = i;
+    return c;
+}
+
+static size_t encode_str_unit(int kind, uint32_t cp, char *out)
+{
+    if (kind == 0) { /* char / u8: byte-preserving for \x / \NNN, UTF-8 for > 0xff */
+        if (cp <= 0xffu) {
+            out[0] = (char)(unsigned char)cp;
+            return 1u;
+        }
+        if (cp <= 0x7ffu) {
+            out[0] = (char)(unsigned char)(0xc0u | (cp >> 6));
+            out[1] = (char)(unsigned char)(0x80u | (cp & 0x3fu));
+            return 2u;
+        }
+        if (cp <= 0xffffu) {
+            out[0] = (char)(unsigned char)(0xe0u | (cp >> 12));
+            out[1] = (char)(unsigned char)(0x80u | ((cp >> 6) & 0x3fu));
+            out[2] = (char)(unsigned char)(0x80u | (cp & 0x3fu));
+            return 3u;
+        }
+        out[0] = (char)(unsigned char)(0xf0u | (cp >> 18));
+        out[1] = (char)(unsigned char)(0x80u | ((cp >> 12) & 0x3fu));
+        out[2] = (char)(unsigned char)(0x80u | ((cp >> 6) & 0x3fu));
+        out[3] = (char)(unsigned char)(0x80u | (cp & 0x3fu));
+        return 4u;
+    }
+    if (kind == 2) { /* u"..." UTF-16 LE */
+        if (cp <= 0xffffu) {
+            out[0] = (char)(unsigned char)(cp & 0xffu);
+            out[1] = (char)(unsigned char)((cp >> 8) & 0xffu);
+            return 2u;
+        }
+        cp -= 0x10000u;
+        {
+            uint32_t hi = 0xd800u + (cp >> 10);
+            uint32_t lo = 0xdc00u + (cp & 0x3ffu);
+            out[0] = (char)(unsigned char)(hi & 0xffu);
+            out[1] = (char)(unsigned char)((hi >> 8) & 0xffu);
+            out[2] = (char)(unsigned char)(lo & 0xffu);
+            out[3] = (char)(unsigned char)((lo >> 8) & 0xffu);
+            return 4u;
+        }
+    }
+    /* U"..." / L"..." UTF-32 LE */
+    out[0] = (char)(unsigned char)(cp & 0xffu);
+    out[1] = (char)(unsigned char)((cp >> 8) & 0xffu);
+    out[2] = (char)(unsigned char)((cp >> 16) & 0xffu);
+    out[3] = (char)(unsigned char)((cp >> 24) & 0xffu);
+    return 4u;
+}
+
+static size_t lit_prefix_len(const char *s, size_t len, unsigned char quote, int *out_kind)
+{
+    if (len >= 3u && s[0] == 'u' && s[1] == '8' && (unsigned char)s[2] == quote) {
+        if (out_kind) *out_kind = 1; /* u8 */
+        return 3u;
+    }
+    if (len >= 2u && (unsigned char)s[1] == quote) {
+        if (s[0] == 'u') { if (out_kind) *out_kind = 2; return 2u; }
+        if (s[0] == 'U') { if (out_kind) *out_kind = 3; return 2u; }
+        if (s[0] == 'L') { if (out_kind) *out_kind = 4; return 2u; }
+    }
+    if (out_kind) *out_kind = 0;
+    return 1u;
 }
 
 static wasmicc_c_expr *parse_unary(wasmicc_c_parser *p);
@@ -1003,48 +1260,136 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_FLOAT_LIT, t->span);
         int is_f32 = (t->text_len > 0u &&
             (t->text[t->text_len - 1u] == 'f' || t->text[t->text_len - 1u] == 'F'));
+        char clean_buf[128];
+        const char *num_str = t->text;
         advance(p);
-        e->as.float_lit.val = strtod(t->text, NULL);
+        if (memchr(t->text, '\'', t->text_len) != NULL && t->text_len < sizeof(clean_buf)) {
+            size_t k, out_k = 0u;
+            for (k = 0u; k < t->text_len; ++k) {
+                if (t->text[k] != '\'') clean_buf[out_k++] = t->text[k];
+            }
+            clean_buf[out_k] = '\0';
+            num_str = clean_buf;
+        }
+        e->as.float_lit.val = strtod(num_str, NULL);
         e->type = wasmicc_c_type_prim(is_f32 ? WASMICC_CTYPE_FLOAT : WASMICC_CTYPE_DOUBLE);
         return e;
     }
     if (t->kind == WASMICC_TOK_CHAR_LIT) {
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
-        size_t pos = 1u;
+        int kind = 0;
+        size_t pos = lit_prefix_len(t->text, t->text_len, '\'', &kind);
         advance(p);
-        e->as.int_lit.val = (t->text_len >= 3u)
-            ? parse_c_escape(t->text, t->text_len - 1u, &pos) : 0;
-        e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+        e->as.int_lit.val = (t->text_len > pos + 1u)
+            ? (int64_t)next_literal_cp(t->text, t->text_len - 1u, &pos) : 0;
+        if (kind == 1) {
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_UCHAR);
+            e->as.int_lit.val &= 0xff;
+        } else if (kind == 2) {
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_USHORT);
+            e->as.int_lit.val &= 0xffff;
+        } else if (kind == 3) {
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_UINT);
+        } else {
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+        }
         return e;
     }
     if (t->kind == WASMICC_TOK_STR_LIT) {
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_STR_LIT, t->span);
+        int str_kind = 0;
         size_t cap = 64u;
         size_t total_len = 0u;
         char *buf = (char *)wasmicc_arena_alloc(p->arena, cap);
+        uint32_t unit_sz = 1u;
+        const wasmicc_c_type *elem_ty;
+
+        lit_prefix_len(t->text, t->text_len, '"', &str_kind);
+        if (str_kind == 2) unit_sz = 2u;
+        else if (str_kind == 3 || str_kind == 4) unit_sz = 4u;
+
         while (peek(p)->kind == WASMICC_TOK_STR_LIT) {
             const wasmicc_tok *st = advance(p);
-            if (st->text_len >= 2u) {
-                size_t ulen = 0u;
-                const char *ub = unescape_c_str(p->arena, st->text + 1u, st->text_len - 2u, &ulen);
-                if (total_len + ulen + 1u > cap) {
-                    size_t nc = cap * 2u;
-                    char *nb;
-                    while (nc < total_len + ulen + 1u) nc *= 2u;
-                    nb = (char *)wasmicc_arena_alloc(p->arena, nc);
-                    if (nb != NULL && buf != NULL && total_len > 0u) memcpy(nb, buf, total_len);
-                    buf = nb;
-                    cap = nc;
+            int cur_kind = 0;
+            size_t pos = lit_prefix_len(st->text, st->text_len, '"', &cur_kind);
+            if (cur_kind != 0 && str_kind == 0) {
+                str_kind = cur_kind;
+                if (str_kind == 2) unit_sz = 2u;
+                else if (str_kind == 3 || str_kind == 4) unit_sz = 4u;
+            }
+            if (st->text_len > pos + 1u) {
+                size_t end = st->text_len - 1u;
+                while (pos < end) {
+                    char tmp[4];
+                    uint32_t cp = (str_kind == 0 || str_kind == 1)
+                        ? (uint32_t)parse_c_escape(st->text, end, &pos)
+                        : next_literal_cp(st->text, end, &pos);
+                    size_t ulen = encode_str_unit((str_kind == 1) ? 0 : str_kind, cp, tmp);
+                    if (total_len + ulen + 4u > cap) {
+                        size_t nc = cap * 2u;
+                        char *nb;
+                        while (nc < total_len + ulen + 4u) nc *= 2u;
+                        nb = (char *)wasmicc_arena_alloc(p->arena, nc);
+                        if (nb != NULL && buf != NULL && total_len > 0u) memcpy(nb, buf, total_len);
+                        buf = nb;
+                        cap = nc;
+                    }
+                    if (buf != NULL) memcpy(buf + total_len, tmp, ulen);
+                    total_len += ulen;
                 }
-                if (buf != NULL && ulen > 0u) memcpy(buf + total_len, ub, ulen);
-                total_len += ulen;
             }
         }
-        if (buf != NULL) buf[total_len] = '\0';
+        if (buf != NULL) {
+            uint32_t z;
+            for (z = 0u; z < unit_sz; ++z) buf[total_len + z] = '\0';
+        }
         e->as.str_lit.bytes = buf != NULL ? buf : "";
-        e->as.str_lit.len = total_len;
-        e->type = wasmicc_c_type_ptr(p->arena, wasmicc_c_type_prim(WASMICC_CTYPE_CHAR));
+        e->as.str_lit.len = total_len + (unit_sz - 1u);
+        if (str_kind == 1) elem_ty = wasmicc_c_type_prim(WASMICC_CTYPE_UCHAR);
+        else if (str_kind == 2) elem_ty = wasmicc_c_type_prim(WASMICC_CTYPE_USHORT);
+        else if (str_kind == 3 || str_kind == 4) elem_ty = wasmicc_c_type_prim(WASMICC_CTYPE_UINT);
+        else elem_ty = wasmicc_c_type_prim(WASMICC_CTYPE_CHAR);
+        e->type = wasmicc_c_type_array(p->arena, elem_ty, (uint32_t)(total_len / unit_sz + 1u));
         return e;
+    }
+    if (match_kw(p, WASMICC_CKW_GENERIC)) {
+        wasmicc_c_expr *ctrl;
+        const wasmicc_c_type *ctrl_ty;
+        wasmicc_c_expr *matched = NULL;
+        wasmicc_c_expr *def_expr = NULL;
+        expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '(' after '_Generic'", "insert '('");
+        ctrl = decay_array(p, parse_assign(p));
+        ctrl_ty = ctrl != NULL ? ctrl->type : NULL;
+        if (ctrl_ty != NULL && ctrl_ty->kind == WASMICC_CTYPE_FUNC) {
+            ctrl_ty = wasmicc_c_type_ptr(p->arena, ctrl_ty);
+        }
+        expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ',' in '_Generic'", "insert ','");
+        while (!at_eof(p) && !at_punct(p, WASMICC_CPUNCT_RPAREN)) {
+            if (match_kw(p, WASMICC_CKW_DEFAULT)) {
+                expect_punct(p, WASMICC_CPUNCT_COLON, "expected ':' after 'default'", "insert ':'");
+                def_expr = parse_assign(p);
+            } else {
+                const wasmicc_c_type *aty = parse_typename(p);
+                wasmicc_c_expr *aexpr;
+                expect_punct(p, WASMICC_CPUNCT_COLON, "expected ':' in '_Generic'", "insert ':'");
+                aexpr = parse_assign(p);
+                if (matched == NULL && wasmicc_c_type_equal(ctrl_ty, aty)) {
+                    matched = aexpr;
+                }
+            }
+            if (!match_punct(p, WASMICC_CPUNCT_COMMA)) {
+                break;
+            }
+        }
+        expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')' after '_Generic'", "insert ')'");
+        if (matched != NULL) return matched;
+        if (def_expr != NULL) return def_expr;
+        error_at(p, t->span, "controlling expression type not compatible with any '_Generic' association", NULL);
+        {
+            wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+            return e;
+        }
     }
     if (match_kw(p, WASMICC_CKW_C23_TRUE)) {
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
@@ -1052,10 +1397,16 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
         e->type = wasmicc_c_type_prim(WASMICC_CTYPE_BOOL);
         return e;
     }
-    if (match_kw(p, WASMICC_CKW_C23_FALSE) || match_kw(p, WASMICC_CKW_C23_NULLPTR)) {
+    if (match_kw(p, WASMICC_CKW_C23_FALSE)) {
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
         e->as.int_lit.val = 0;
-        e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+        e->type = wasmicc_c_type_prim(WASMICC_CTYPE_BOOL);
+        return e;
+    }
+    if (match_kw(p, WASMICC_CKW_C23_NULLPTR)) {
+        wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
+        e->as.int_lit.val = 0;
+        e->type = wasmicc_c_type_ptr(p->arena, wasmicc_c_type_prim(WASMICC_CTYPE_VOID));
         return e;
     }
     if (t->kind == WASMICC_TOK_IDENT) {
@@ -1295,6 +1646,17 @@ static wasmicc_c_expr *parse_unary(wasmicc_c_parser *p)
         }
         e = alloc_expr(p, WASMICC_CEXPR_SIZEOF_EXPR, t->span);
         e->as.sizeof_op.expr = parse_unary(p);
+        e->type = wasmicc_c_type_prim(WASMICC_CTYPE_ULONG);
+        return e;
+    }
+    if (match_kw(p, WASMICC_CKW_ALIGNOF) || match_kw(p, WASMICC_CKW_C23_ALIGNOF)) {
+        const wasmicc_c_type *ty;
+        wasmicc_c_expr *e;
+        expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '(' after 'alignof'", "insert '('");
+        ty = parse_typename(p);
+        expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')' after 'alignof'", "insert ')'");
+        e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
+        e->as.int_lit.val = ty != NULL ? (int64_t)ty->align : 1;
         e->type = wasmicc_c_type_prim(WASMICC_CTYPE_ULONG);
         return e;
     }
@@ -1662,7 +2024,10 @@ static void parse_init_brace(
             } else if (cur_ty != NULL && cur_ty->kind == WASMICC_CTYPE_ARRAY &&
                        cur_ty->elem != NULL &&
                        (cur_ty->elem->kind == WASMICC_CTYPE_CHAR ||
-                        cur_ty->elem->kind == WASMICC_CTYPE_UCHAR) &&
+                        cur_ty->elem->kind == WASMICC_CTYPE_UCHAR ||
+                        cur_ty->elem->kind == WASMICC_CTYPE_USHORT ||
+                        cur_ty->elem->kind == WASMICC_CTYPE_UINT ||
+                        cur_ty->elem->kind == WASMICC_CTYPE_INT) &&
                        peek(p)->kind == WASMICC_TOK_STR_LIT) {
                 wasmicc_c_expr *se = parse_primary(p);
                 append_init_item(p, items, count, cap, cur_off, cur_field, cur_ty, se);
@@ -1684,8 +2049,10 @@ static void parse_init_brace(
                 }
                 cur_index++;
             } else if (ty != NULL && (ty->kind == WASMICC_CTYPE_STRUCT || ty->kind == WASMICC_CTYPE_UNION)) {
-                while (ty->kind == WASMICC_CTYPE_STRUCT && cur_index < ty->field_count &&
-                       ty->fields[cur_index].is_bitfield && ty->fields[cur_index].name == NULL) {
+                while (cur_index < ty->field_count &&
+                       (ty->fields[cur_index].is_promoted ||
+                        (ty->kind == WASMICC_CTYPE_STRUCT &&
+                         ty->fields[cur_index].is_bitfield && ty->fields[cur_index].name == NULL))) {
                     cur_index++;
                 }
                 if (cur_index < ty->field_count) {
@@ -1715,7 +2082,10 @@ static void parse_init_brace(
             } else if (elem_ty != NULL && elem_ty->kind == WASMICC_CTYPE_ARRAY &&
                        elem_ty->elem != NULL &&
                        (elem_ty->elem->kind == WASMICC_CTYPE_CHAR ||
-                        elem_ty->elem->kind == WASMICC_CTYPE_UCHAR) &&
+                        elem_ty->elem->kind == WASMICC_CTYPE_UCHAR ||
+                        elem_ty->elem->kind == WASMICC_CTYPE_USHORT ||
+                        elem_ty->elem->kind == WASMICC_CTYPE_UINT ||
+                        elem_ty->elem->kind == WASMICC_CTYPE_INT) &&
                        peek(p)->kind == WASMICC_TOK_STR_LIT) {
                 wasmicc_c_expr *se = parse_primary(p);
                 append_init_item(p, items, count, cap, elem_off, elem_field, elem_ty, se);
@@ -1778,11 +2148,17 @@ static wasmicc_c_expr *parse_initializer(wasmicc_c_parser *p, const wasmicc_c_ty
 
     if (ty != NULL && ty->kind == WASMICC_CTYPE_ARRAY && ty->elem != NULL &&
         (ty->elem->kind == WASMICC_CTYPE_CHAR ||
-         ty->elem->kind == WASMICC_CTYPE_UCHAR) &&
+         ty->elem->kind == WASMICC_CTYPE_UCHAR ||
+         ty->elem->kind == WASMICC_CTYPE_USHORT ||
+         ty->elem->kind == WASMICC_CTYPE_UINT ||
+         ty->elem->kind == WASMICC_CTYPE_INT) &&
         peek(p)->kind == WASMICC_TOK_STR_LIT) {
         wasmicc_c_expr *se = parse_primary(p);
         if (ty->array_len == 0u) {
-            ty = wasmicc_c_type_array(p->arena, ty->elem, (uint32_t)(se->as.str_lit.len + 1u));
+            uint32_t elem_sz = ty->elem->size > 0u ? ty->elem->size : 1u;
+            uint32_t ulen = (uint32_t)((se->as.str_lit.len + 1u) / elem_sz);
+            if (ulen == 0u) ulen = 1u;
+            ty = wasmicc_c_type_array(p->arena, ty->elem, ulen);
             if (inout_ty != NULL) {
                 *inout_ty = ty;
             }
@@ -1799,6 +2175,8 @@ static wasmicc_c_stmt *parse_local_decl(wasmicc_c_parser *p)
     wasmicc_span span = peek(p)->span;
     int is_static = 0, is_extern = 0, is_typedef = 0;
     const wasmicc_c_type *base = parse_type_specifiers(p, &is_static, &is_extern, &is_typedef);
+    int is_ce = p->cur_is_constexpr;
+    uint32_t exp_align = p->cur_explicit_align;
     wasmicc_c_stmt **decls = NULL;
     size_t count = 0u;
     size_t cap = 0u;
@@ -1821,12 +2199,21 @@ static wasmicc_c_stmt *parse_local_decl(wasmicc_c_parser *p)
                     p, name, ty, WASMICC_CSYM_LOCAL, is_static, is_extern, dspan);
                 if (st->as.var_decl.sym != NULL) {
                     st->as.var_decl.sym->vla_len_expr = vla_len;
+                    st->as.var_decl.sym->is_constexpr = is_ce;
+                    st->as.var_decl.sym->explicit_align = exp_align;
                 }
             }
             if (match_punct(p, WASMICC_CPUNCT_ASSIGN)) {
                 init_expr = parse_initializer(p, &ty);
                 if (st->as.var_decl.sym != NULL) {
                     st->as.var_decl.sym->type = ty;
+                    if (is_ce) {
+                        int64_t cv = 0;
+                        if (eval_const_expr(init_expr, &cv)) {
+                            st->as.var_decl.sym->has_const_int = 1;
+                            st->as.var_decl.sym->const_int_val = cv;
+                        }
+                    }
                 }
             }
             st->as.var_decl.init = init_expr;
@@ -1866,12 +2253,19 @@ static wasmicc_c_stmt *parse_local_decl(wasmicc_c_parser *p)
 
 static wasmicc_c_stmt *parse_stmt(wasmicc_c_parser *p)
 {
-    const wasmicc_tok *t = peek(p);
+    const wasmicc_tok *t;
+
+    parse_attributes(p, NULL);
+    t = peek(p);
 
     if (at_punct(p, WASMICC_CPUNCT_LBRACE)) {
         return parse_block(p, 1);
     }
     if (match_punct(p, WASMICC_CPUNCT_SEMI)) {
+        return alloc_stmt(p, WASMICC_CSTMT_EMPTY, t->span);
+    }
+    if (match_kw(p, WASMICC_CKW_STATIC_ASSERT) || match_kw(p, WASMICC_CKW_C23_STATIC_ASSERT)) {
+        parse_static_assert(p);
         return alloc_stmt(p, WASMICC_CSTMT_EMPTY, t->span);
     }
     if (is_type_start(p)) {
@@ -2044,6 +2438,7 @@ int wasmicc_c_parse(
     wasmicc_diag_list *diags,
     const wasmicc_tok *tokens,
     size_t token_count,
+    const char *std_name,
     wasmicc_c_tu *out_tu
 )
 {
@@ -2051,9 +2446,36 @@ int wasmicc_c_parse(
     wasmicc_c_decl **decls = NULL;
     size_t decl_count = 0u;
     size_t decl_cap = 0u;
+    int c23_kw = 1;
 
     if (arena == NULL || tokens == NULL || token_count == 0u || out_tu == NULL) {
         return 0;
+    }
+
+    if (std_name != NULL &&
+        (strcmp(std_name, "c99") == 0 || strcmp(std_name, "gnu99") == 0 ||
+         strcmp(std_name, "c11") == 0 || strcmp(std_name, "gnu11") == 0 ||
+         strcmp(std_name, "c17") == 0 || strcmp(std_name, "c18") == 0 ||
+         strcmp(std_name, "gnu17") == 0)) {
+        c23_kw = 0;
+    }
+
+    if (!c23_kw) {
+        wasmicc_tok *demoted = (wasmicc_tok *)wasmicc_arena_alloc(
+            arena, token_count * sizeof(wasmicc_tok));
+        if (demoted != NULL) {
+            size_t ti;
+            memcpy(demoted, tokens, token_count * sizeof(wasmicc_tok));
+            for (ti = 0u; ti < token_count; ++ti) {
+                if (demoted[ti].kind == WASMICC_TOK_KEYWORD &&
+                    demoted[ti].subkind >= WASMICC_CKW_C23_BOOL &&
+                    demoted[ti].subkind <= WASMICC_CKW_C23_ALIGNOF) {
+                    demoted[ti].kind = WASMICC_TOK_IDENT;
+                    demoted[ti].subkind = 0u;
+                }
+            }
+            tokens = demoted;
+        }
     }
 
     memset(&p, 0, sizeof(p));
@@ -2061,6 +2483,7 @@ int wasmicc_c_parse(
     p.diags = diags;
     p.tokens = tokens;
     p.count = token_count;
+    p.c23_keywords = c23_kw;
     push_scope(&p);
     {
         wasmicc_span zspan;
@@ -2089,32 +2512,90 @@ int wasmicc_c_parse(
         if (match_punct(&p, WASMICC_CPUNCT_SEMI)) {
             continue;
         }
+        if (match_kw(&p, WASMICC_CKW_STATIC_ASSERT) || match_kw(&p, WASMICC_CKW_C23_STATIC_ASSERT)) {
+            parse_static_assert(&p);
+            continue;
+        }
 
         memset(&attrs, 0, sizeof(attrs));
         parse_attributes(&p, &attrs);
         base = parse_type_specifiers(&p, &is_static, &is_extern, &is_typedef);
-        if (base == NULL) {
-            error_at(&p, peek(&p)->span, "expected declaration", NULL);
-            advance(&p);
-            continue;
-        }
-        parse_attributes(&p, &attrs);
-
-        if (at_punct(&p, WASMICC_CPUNCT_SEMI)) {
-            /* Forward struct/union declaration or empty typedef-less tag def. */
-            advance(&p);
-            continue;
-        }
-
-        ty = parse_declarator(&p, base, &name, &dspan, &params, &param_count);
-        parse_attributes(&p, &attrs);
-
-        if (is_typedef) {
-            if (name != NULL) {
-                insert_sym(&p, name, ty, WASMICC_CSYM_TYPEDEF, 0, 0, dspan);
+        {
+            int g_is_ce = p.cur_is_constexpr;
+            uint32_t g_exp_align = p.cur_explicit_align;
+            if (base == NULL) {
+                error_at(&p, peek(&p)->span, "expected declaration", NULL);
+                advance(&p);
+                continue;
             }
-            expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after typedef", "insert ';'");
-            continue;
+            parse_attributes(&p, &attrs);
+
+            if (at_punct(&p, WASMICC_CPUNCT_SEMI)) {
+                /* Forward struct/union declaration or empty typedef-less tag def. */
+                advance(&p);
+                continue;
+            }
+
+            ty = parse_declarator(&p, base, &name, &dspan, &params, &param_count);
+            parse_attributes(&p, &attrs);
+
+            if (is_typedef) {
+                if (name != NULL) {
+                    insert_sym(&p, name, ty, WASMICC_CSYM_TYPEDEF, 0, 0, dspan);
+                }
+                expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after typedef", "insert ';'");
+                continue;
+            }
+
+            if (ty == NULL || ty->kind != WASMICC_CTYPE_FUNC) {
+                for (;;) {
+                    wasmicc_c_expr *init_expr = NULL;
+                    wasmicc_c_sym *gsym;
+                    wasmicc_c_decl *d = (wasmicc_c_decl *)wasmicc_arena_calloc(
+                        p.arena, 1u, sizeof(wasmicc_c_decl));
+                    if (match_punct(&p, WASMICC_CPUNCT_ASSIGN)) {
+                        init_expr = parse_initializer(&p, &ty);
+                    }
+                    gsym = name != NULL
+                        ? insert_sym(&p, name, ty, WASMICC_CSYM_GLOBAL, is_static, is_extern, dspan)
+                        : NULL;
+                    if (gsym != NULL) {
+                        gsym->is_constexpr = g_is_ce;
+                        gsym->explicit_align = g_exp_align;
+                        if (g_is_ce && init_expr != NULL) {
+                            int64_t cv = 0;
+                            if (eval_const_expr(init_expr, &cv)) {
+                                gsym->has_const_int = 1;
+                                gsym->const_int_val = cv;
+                            }
+                        }
+                    }
+                    d->kind = WASMICC_CDECL_GLOBAL_VAR;
+                    d->sym = gsym;
+                    d->span = dspan;
+                    d->init = init_expr;
+                    if (decl_count == decl_cap) {
+                        size_t nc = decl_cap == 0u ? 16u : decl_cap * 2u;
+                        wasmicc_c_decl **nd = (wasmicc_c_decl **)wasmicc_arena_alloc(
+                            p.arena, nc * sizeof(wasmicc_c_decl *));
+                        if (nd != NULL) {
+                            if (decl_count > 0u) memcpy(nd, decls, decl_count * sizeof(wasmicc_c_decl *));
+                            decls = nd;
+                            decl_cap = nc;
+                        }
+                    }
+                    if (decls != NULL) {
+                        decls[decl_count++] = d;
+                    }
+                    if (!match_punct(&p, WASMICC_CPUNCT_COMMA)) {
+                        break;
+                    }
+                    name = NULL;
+                    ty = parse_declarator(&p, base, &name, &dspan, NULL, NULL);
+                }
+                expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after global declaration", "insert ';'");
+                continue;
+            }
         }
 
         if (ty != NULL && ty->kind == WASMICC_CTYPE_FUNC) {
@@ -2223,42 +2704,6 @@ int wasmicc_c_parse(
                 }
                 expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after prototype", "insert ';'");
             }
-        } else {
-            for (;;) {
-                wasmicc_c_expr *init_expr = NULL;
-                wasmicc_c_sym *gsym;
-                wasmicc_c_decl *d = (wasmicc_c_decl *)wasmicc_arena_calloc(
-                    p.arena, 1u, sizeof(wasmicc_c_decl));
-                if (match_punct(&p, WASMICC_CPUNCT_ASSIGN)) {
-                    init_expr = parse_initializer(&p, &ty);
-                }
-                gsym = name != NULL
-                    ? insert_sym(&p, name, ty, WASMICC_CSYM_GLOBAL, is_static, is_extern, dspan)
-                    : NULL;
-                d->kind = WASMICC_CDECL_GLOBAL_VAR;
-                d->sym = gsym;
-                d->span = dspan;
-                d->init = init_expr;
-                if (decl_count == decl_cap) {
-                    size_t nc = decl_cap == 0u ? 16u : decl_cap * 2u;
-                    wasmicc_c_decl **nd = (wasmicc_c_decl **)wasmicc_arena_alloc(
-                        p.arena, nc * sizeof(wasmicc_c_decl *));
-                    if (nd != NULL) {
-                        if (decl_count > 0u) memcpy(nd, decls, decl_count * sizeof(wasmicc_c_decl *));
-                        decls = nd;
-                        decl_cap = nc;
-                    }
-                }
-                if (decls != NULL) {
-                    decls[decl_count++] = d;
-                }
-                if (!match_punct(&p, WASMICC_CPUNCT_COMMA)) {
-                    break;
-                }
-                name = NULL;
-                ty = parse_declarator(&p, base, &name, &dspan, NULL, NULL);
-            }
-            expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after global declaration", "insert ';'");
         }
     }
 

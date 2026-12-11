@@ -245,8 +245,86 @@ size_t wasmicc_lex_buffer(
         tok.span.file_id = file_id;
         tok.span.offset = phys_start;
 
+        /* Unicode / wide string or char literal (u8"...", u"...", U"...", L"...", u8'...', etc.) */
+        if (c == 'u' && i + 2u < buf_len && buf[i + 1u] == '8' && (buf[i + 2u] == '"' || buf[i + 2u] == '\'')) {
+            unsigned char quote = (unsigned char)buf[i + 2u];
+            size_t start = i;
+            int closed = 0;
+            i += 3u;
+            while (i < buf_len) {
+                unsigned char ch = (unsigned char)buf[i];
+                if (ch == '\\' && i + 1u < buf_len && buf[i + 1u] != '\n' && buf[i + 1u] != '\r') {
+                    i += 2u;
+                    continue;
+                }
+                if (ch == quote) {
+                    i++;
+                    closed = 1;
+                    break;
+                }
+                if (ch == '\n' || ch == '\r') {
+                    break;
+                }
+                i++;
+            }
+            if (!closed && diags != NULL) {
+                wasmicc_span sp;
+                sp.file_id = file_id;
+                sp.offset = phys_start;
+                sp.length = 3u;
+                wasmicc_diag_add(
+                    diags,
+                    WASMICC_DIAG_ERROR,
+                    sp,
+                    quote == '"' ? "unterminated string literal" : "unterminated character literal",
+                    NULL
+                );
+            }
+            tok.kind = quote == '"' ? WASMICC_TOK_STR_LIT : WASMICC_TOK_CHAR_LIT;
+            tok.text_len = (uint32_t)(i - start);
+            tok.text = wasmicc_arena_strndup(arena, buf + start, tok.text_len);
+            tok.span.length = tok.text_len;
+        } else if ((c == 'u' || c == 'U' || c == 'L') && i + 1u < buf_len && (buf[i + 1u] == '"' || buf[i + 1u] == '\'')) {
+            unsigned char quote = (unsigned char)buf[i + 1u];
+            size_t start = i;
+            int closed = 0;
+            i += 2u;
+            while (i < buf_len) {
+                unsigned char ch = (unsigned char)buf[i];
+                if (ch == '\\' && i + 1u < buf_len && buf[i + 1u] != '\n' && buf[i + 1u] != '\r') {
+                    i += 2u;
+                    continue;
+                }
+                if (ch == quote) {
+                    i++;
+                    closed = 1;
+                    break;
+                }
+                if (ch == '\n' || ch == '\r') {
+                    break;
+                }
+                i++;
+            }
+            if (!closed && diags != NULL) {
+                wasmicc_span sp;
+                sp.file_id = file_id;
+                sp.offset = phys_start;
+                sp.length = 2u;
+                wasmicc_diag_add(
+                    diags,
+                    WASMICC_DIAG_ERROR,
+                    sp,
+                    quote == '"' ? "unterminated string literal" : "unterminated character literal",
+                    NULL
+                );
+            }
+            tok.kind = quote == '"' ? WASMICC_TOK_STR_LIT : WASMICC_TOK_CHAR_LIT;
+            tok.text_len = (uint32_t)(i - start);
+            tok.text = wasmicc_arena_strndup(arena, buf + start, tok.text_len);
+            tok.span.length = tok.text_len;
+        }
         /* Identifiers */
-        if (wasmicc_is_alpha(c)) {
+        else if (wasmicc_is_alpha(c)) {
             size_t start = i;
             i++;
             while (i < buf_len && wasmicc_is_ident_cont((unsigned char)buf[i])) {
@@ -261,7 +339,12 @@ size_t wasmicc_lex_buffer(
         else if (wasmicc_is_digit(c) || (c == '.' && i + 1u < buf_len && wasmicc_is_digit((unsigned char)buf[i + 1u]))) {
             size_t start = i;
             int is_float = (c == '.');
-            if (c == '0' && i + 1u < buf_len && (buf[i + 1u] == 'x' || buf[i + 1u] == 'X')) {
+            if (c == '0' && i + 1u < buf_len && (buf[i + 1u] == 'b' || buf[i + 1u] == 'B')) {
+                i += 2u;
+                while (i < buf_len && (buf[i] == '0' || buf[i] == '1' || buf[i] == '\'')) {
+                    i++;
+                }
+            } else if (c == '0' && i + 1u < buf_len && (buf[i + 1u] == 'x' || buf[i + 1u] == 'X')) {
                 i += 2u;
                 while (i < buf_len && (wasmicc_is_hex((unsigned char)buf[i]) || buf[i] == '\'')) {
                     i++;

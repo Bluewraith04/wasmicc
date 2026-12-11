@@ -126,7 +126,65 @@ wasmicc_c_type *wasmicc_c_type_func(
     return ty;
 }
 
-void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
+static void wasmicc_c_promote_anon_fields(
+    wasmicc_arena *arena,
+    wasmicc_c_type *ty,
+    wasmicc_c_field *fields,
+    size_t count
+)
+{
+    size_t extra = 0u;
+    size_t i;
+    wasmicc_c_field *all;
+    size_t out_idx;
+
+    if (arena == NULL) {
+        ty->fields = fields;
+        ty->field_count = count;
+        return;
+    }
+    for (i = 0u; i < count; ++i) {
+        if (fields[i].is_anon && fields[i].type != NULL &&
+            (fields[i].type->kind == WASMICC_CTYPE_STRUCT ||
+             fields[i].type->kind == WASMICC_CTYPE_UNION)) {
+            extra += fields[i].type->field_count;
+        }
+    }
+    if (extra == 0u) {
+        ty->fields = fields;
+        ty->field_count = count;
+        return;
+    }
+    all = (wasmicc_c_field *)wasmicc_arena_alloc(arena, (count + extra) * sizeof(wasmicc_c_field));
+    if (all == NULL) {
+        ty->fields = fields;
+        ty->field_count = count;
+        return;
+    }
+    memcpy(all, fields, count * sizeof(wasmicc_c_field));
+    out_idx = count;
+    for (i = 0u; i < count; ++i) {
+        if (fields[i].is_anon && fields[i].type != NULL &&
+            (fields[i].type->kind == WASMICC_CTYPE_STRUCT ||
+             fields[i].type->kind == WASMICC_CTYPE_UNION)) {
+            const wasmicc_c_type *sub = fields[i].type;
+            size_t j;
+            for (j = 0u; j < sub->field_count; ++j) {
+                if (sub->fields[j].name != NULL) {
+                    wasmicc_c_field pf = sub->fields[j];
+                    pf.offset += fields[i].offset;
+                    pf.is_promoted = 1;
+                    all[out_idx++] = pf;
+                }
+            }
+        }
+    }
+    ty->fields = all;
+    ty->field_count = out_idx;
+}
+
+void wasmicc_c_type_layout_struct_arena(
+    wasmicc_arena *arena, wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
 {
     uint32_t bit_cursor = 0u;
     uint32_t max_align = 1u;
@@ -139,6 +197,9 @@ void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, s
         uint32_t al = fields[i].type != NULL && fields[i].type->align > 0u
             ? fields[i].type->align : 1u;
         uint32_t sz = fields[i].type != NULL ? fields[i].type->size : 0u;
+        if (fields[i].explicit_align > al) {
+            al = fields[i].explicit_align;
+        }
         if (fields[i].is_bitfield) {
             uint32_t unit_bits = (sz > 0u ? sz : 4u) * 8u;
             uint32_t align_bits = al * 8u;
@@ -168,14 +229,14 @@ void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, s
             }
         }
     }
-    ty->fields = fields;
-    ty->field_count = count;
+    wasmicc_c_promote_anon_fields(arena, ty, fields, count);
     ty->align = max_align;
     ty->size = wasmicc_align_up_u32((bit_cursor + 7u) / 8u, max_align);
     ty->is_complete = 1;
 }
 
-void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
+void wasmicc_c_type_layout_union_arena(
+    wasmicc_arena *arena, wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
 {
     uint32_t max_size = 0u;
     uint32_t max_align = 1u;
@@ -188,6 +249,9 @@ void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, si
         uint32_t al = fields[i].type != NULL && fields[i].type->align > 0u
             ? fields[i].type->align : 1u;
         uint32_t sz = fields[i].type != NULL ? fields[i].type->size : 0u;
+        if (fields[i].explicit_align > al) {
+            al = fields[i].explicit_align;
+        }
         fields[i].offset = 0u;
         if (sz > max_size) {
             max_size = sz;
@@ -196,11 +260,20 @@ void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, si
             max_align = al;
         }
     }
-    ty->fields = fields;
-    ty->field_count = count;
+    wasmicc_c_promote_anon_fields(arena, ty, fields, count);
     ty->align = max_align;
     ty->size = wasmicc_align_up_u32(max_size, max_align);
     ty->is_complete = 1;
+}
+
+void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
+{
+    wasmicc_c_type_layout_struct_arena(NULL, ty, fields, count);
+}
+
+void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
+{
+    wasmicc_c_type_layout_union_arena(NULL, ty, fields, count);
 }
 
 int wasmicc_c_type_is_int(const wasmicc_c_type *ty)
@@ -244,6 +317,39 @@ int wasmicc_c_type_is_scalar(const wasmicc_c_type *ty)
         return 0;
     }
     return (ty->kind >= WASMICC_CTYPE_BOOL && ty->kind <= WASMICC_CTYPE_PTR);
+}
+
+int wasmicc_c_type_equal(const wasmicc_c_type *a, const wasmicc_c_type *b)
+{
+    size_t i;
+    if (a == b) {
+        return 1;
+    }
+    if (a == NULL || b == NULL || a->kind != b->kind) {
+        return 0;
+    }
+    switch (a->kind) {
+    case WASMICC_CTYPE_PTR:
+        return wasmicc_c_type_equal(a->pointee, b->pointee);
+    case WASMICC_CTYPE_ARRAY:
+        return a->array_len == b->array_len && wasmicc_c_type_equal(a->elem, b->elem);
+    case WASMICC_CTYPE_STRUCT:
+    case WASMICC_CTYPE_UNION:
+        return a == b;
+    case WASMICC_CTYPE_FUNC:
+        if (a->param_count != b->param_count || a->is_variadic != b->is_variadic ||
+            !wasmicc_c_type_equal(a->ret, b->ret)) {
+            return 0;
+        }
+        for (i = 0u; i < a->param_count; ++i) {
+            if (!wasmicc_c_type_equal(a->params[i], b->params[i])) {
+                return 0;
+            }
+        }
+        return 1;
+    default:
+        return 1;
+    }
 }
 
 const wasmicc_c_field *wasmicc_c_type_find_field(const wasmicc_c_type *ty, const char *name)

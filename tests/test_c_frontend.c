@@ -32,6 +32,7 @@ static void test_wasm32_abi_layout(void)
 
     /* struct { char a; int b; char c; } -> size 12, align 4, offsets 0, 4, 8 */
     st = wasmicc_c_type_struct(&arena, "S");
+    memset(fields, 0, sizeof(fields));
     fields[0].name = "a"; fields[0].type = wasmicc_c_type_prim(WASMICC_CTYPE_CHAR);
     fields[1].name = "b"; fields[1].type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
     fields[2].name = "c"; fields[2].type = wasmicc_c_type_prim(WASMICC_CTYPE_CHAR);
@@ -45,6 +46,7 @@ static void test_wasm32_abi_layout(void)
 
     /* union { char a; long long b; } -> size 8, align 8 */
     un = wasmicc_c_type_union(&arena, "U");
+    memset(ufields, 0, sizeof(ufields));
     ufields[0].name = "a"; ufields[0].type = wasmicc_c_type_prim(WASMICC_CTYPE_CHAR);
     ufields[1].name = "b"; ufields[1].type = wasmicc_c_type_prim(WASMICC_CTYPE_LLONG);
     wasmicc_c_type_layout_union(un, ufields, 2u);
@@ -101,7 +103,7 @@ static void test_parse_c_subset_and_escape(void)
 
     fid = wasmicc_source_add_buffer(&src, "prog.c", code, sizeof(code) - 1u);
     TEST_ASSERT(wasmicc_pp_process_file(&pp, fid, &toks, &count) == 1);
-    TEST_ASSERT(wasmicc_c_parse(&arena, &diags, toks, count, &tu) == 1);
+    TEST_ASSERT(wasmicc_c_parse(&arena, &diags, toks, count, NULL, &tu) == 1);
     TEST_ASSERT(wasmicc_diag_error_count(&diags) == 0u);
 
     /* Expect 2 decls: imported log_i32 and exported sum_pts */
@@ -151,7 +153,7 @@ static void test_semantic_errors(void)
 
     fid = wasmicc_source_add_buffer(&src, "bad.c", bad_code, sizeof(bad_code) - 1u);
     TEST_ASSERT(wasmicc_pp_process_file(&pp, fid, &toks, &count) == 1);
-    TEST_ASSERT(wasmicc_c_parse(&arena, &diags, toks, count, &tu) == 0);
+    TEST_ASSERT(wasmicc_c_parse(&arena, &diags, toks, count, NULL, &tu) == 0);
     TEST_ASSERT(wasmicc_diag_error_count(&diags) == 2u);
 
     wasmicc_arena_destroy(&arena);

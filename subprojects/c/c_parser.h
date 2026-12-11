@@ -13,6 +13,7 @@ int wasmicc_c_parse(
     wasmicc_diag_list *diags,
     const wasmicc_tok *tokens,
     size_t token_count,
+    const char *std_name,
     wasmicc_c_tu *out_tu
 );
 

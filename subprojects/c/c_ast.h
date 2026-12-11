@@ -26,6 +26,10 @@ typedef struct wasmicc_c_sym {
     wasmicc_c_sym_kind kind;
     int is_static;
     int is_extern;
+    int is_constexpr;
+    int has_const_int;
+    int64_t const_int_val;
+    uint32_t explicit_align;
     int addr_taken;
     uint32_t local_index;
     int64_t enum_val;

@@ -172,7 +172,22 @@ void wasmicc_pp_init(
     wasmicc_pp_define_int(pp, "WASMICC_VERSION_PATCH", WASMICC_VERSION_PATCH);
     wasmicc_pp_define(pp, "__STDC__", "1");
     wasmicc_pp_define(pp, "__STDC_HOSTED__", "0");
-    wasmicc_pp_define(pp, "__STDC_VERSION__", "201710L");
+    {
+        const char *stdc_ver = "201710L";
+        if (pp->opts.std_name != NULL) {
+            if (strcmp(pp->opts.std_name, "c99") == 0 || strcmp(pp->opts.std_name, "gnu99") == 0) {
+                stdc_ver = "199901L";
+            } else if (strcmp(pp->opts.std_name, "c11") == 0 || strcmp(pp->opts.std_name, "gnu11") == 0) {
+                stdc_ver = "201112L";
+            } else if (strcmp(pp->opts.std_name, "c23") == 0 || strcmp(pp->opts.std_name, "gnu23") == 0) {
+                stdc_ver = "202311L";
+            }
+        }
+        wasmicc_pp_define(pp, "__STDC_VERSION__", stdc_ver);
+    }
+    wasmicc_pp_define(pp, "__STDC_EMBED_NOT_FOUND__", "0");
+    wasmicc_pp_define(pp, "__STDC_EMBED_FOUND__", "1");
+    wasmicc_pp_define(pp, "__STDC_EMBED_EMPTY__", "2");
     wasmicc_pp_define(pp, "__BYTE_ORDER__", "1234");
     wasmicc_pp_define(pp, "__ORDER_LITTLE_ENDIAN__", "1234");
     wasmicc_pp_define(pp, "__ORDER_BIG_ENDIAN__", "4321");
@@ -744,6 +759,9 @@ static int64_t wasmicc_eval_primary(wasmicc_if_eval *e)
     }
     if (t->kind == WASMICC_TOK_IDENT) {
         e->pos++;
+        if (wasmicc_tok_is_ident_str(t, "true")) {
+            return 1;
+        }
         return 0;
     }
     e->pos++;
@@ -952,8 +970,106 @@ static int64_t wasmicc_eval_ternary(wasmicc_if_eval *e)
     return cond;
 }
 
+static wasmicc_file_id wasmicc_pp_resolve_include(
+    wasmicc_pp *pp,
+    wasmicc_file_id including_file,
+    const char *name,
+    int is_angled
+);
+
 static int64_t wasmicc_pp_eval_if_expr(
     wasmicc_pp *pp,
+    wasmicc_file_id cur_file,
+    const wasmicc_tok *toks,
+    size_t count
+);
+
+static const char *wasmicc_pp_parse_header_arg(
+    wasmicc_pp *pp,
+    const wasmicc_tok *toks,
+    size_t count,
+    size_t *pos,
+    int *out_angled
+)
+{
+    size_t p = *pos;
+    if (p < count && toks[p].kind == WASMICC_TOK_STR_LIT && toks[p].text_len >= 2u) {
+        *out_angled = 0;
+        *pos = p + 1u;
+        return wasmicc_arena_strndup(pp->arena, toks[p].text + 1u, toks[p].text_len - 2u);
+    }
+    if (p < count && wasmicc_tok_is_punct(&toks[p], "<")) {
+        size_t total = 0u;
+        size_t k;
+        char *buf;
+        size_t bpos = 0u;
+        for (k = p + 1u; k < count && !wasmicc_tok_is_punct(&toks[k], ">"); ++k) {
+            total += toks[k].text_len;
+        }
+        buf = (char *)wasmicc_arena_alloc(pp->arena, total + 1u);
+        if (buf != NULL) {
+            for (k = p + 1u; k < count && !wasmicc_tok_is_punct(&toks[k], ">"); ++k) {
+                memcpy(buf + bpos, toks[k].text, toks[k].text_len);
+                bpos += toks[k].text_len;
+            }
+            buf[bpos] = '\0';
+        }
+        if (k < count && wasmicc_tok_is_punct(&toks[k], ">")) {
+            k++;
+        }
+        *out_angled = 1;
+        *pos = k;
+        return buf;
+    }
+    return NULL;
+}
+
+static size_t wasmicc_pp_find_matching_rparen(
+    const wasmicc_tok *toks,
+    size_t count,
+    size_t open_idx
+)
+{
+    size_t depth = 0u;
+    size_t k = open_idx;
+    while (k < count) {
+        if (wasmicc_tok_is_punct(&toks[k], "(")) {
+            depth++;
+        } else if (wasmicc_tok_is_punct(&toks[k], ")")) {
+            if (depth <= 1u) {
+                return k;
+            }
+            depth--;
+        }
+        k++;
+    }
+    return count;
+}
+
+static const char *wasmicc_pp_has_c_attribute_val(const char *s, size_t len)
+{
+    if (len > 4u && s[0] == '_' && s[1] == '_' && s[len - 2u] == '_' && s[len - 1u] == '_') {
+        s += 2u;
+        len -= 4u;
+    }
+    if ((len == 10u && memcmp(s, "deprecated", 10u) == 0) ||
+        (len == 11u && memcmp(s, "fallthrough", 11u) == 0) ||
+        (len == 12u && memcmp(s, "maybe_unused", 12u) == 0)) {
+        return "201904L";
+    }
+    if (len == 9u && memcmp(s, "nodiscard", 9u) == 0) {
+        return "202003L";
+    }
+    if ((len == 8u && memcmp(s, "noreturn", 8u) == 0) ||
+        (len == 9u && memcmp(s, "_Noreturn", 9u) == 0)) {
+        return "202202L";
+    }
+    return "0";
+}
+
+static int64_t wasmicc_pp_eval_if_expr(
+    wasmicc_pp *pp,
+    wasmicc_file_id cur_file,
     const wasmicc_tok *toks,
     size_t count
 )
@@ -968,7 +1084,7 @@ static int64_t wasmicc_pp_eval_if_expr(
     pre.count = 0u;
     pre.cap = 0u;
 
-    /* Resolve defined(X) / defined X before macro expansion. */
+    /* Resolve defined, __has_include, __has_embed, __has_c_attribute before macro expansion. */
     while (i < count) {
         if (wasmicc_tok_is_ident_str(&toks[i], "defined")) {
             int is_def = 0;
@@ -994,6 +1110,101 @@ static int64_t wasmicc_pp_eval_if_expr(
             lit.text_len = 1u;
             wasmicc_tok_buf_push(&pre, &lit);
             i = next;
+            continue;
+        }
+        if (wasmicc_tok_is_ident_str(&toks[i], "__has_include") &&
+            i + 1u < count && wasmicc_tok_is_punct(&toks[i + 1u], "(")) {
+            size_t rp = wasmicc_pp_find_matching_rparen(toks, count, i + 1u);
+            size_t inner = i + 2u;
+            int angled = 0;
+            const char *hname = wasmicc_pp_parse_header_arg(pp, toks, rp, &inner, &angled);
+            int found = 0;
+            if (hname != NULL) {
+                found = wasmicc_pp_resolve_include(pp, cur_file, hname, angled) != WASMICC_FILE_INVALID;
+            }
+            {
+                wasmicc_tok lit;
+                memset(&lit, 0, sizeof(lit));
+                lit.kind = WASMICC_TOK_INT_LIT;
+                lit.span = toks[i].span;
+                lit.text = found ? "1" : "0";
+                lit.text_len = 1u;
+                wasmicc_tok_buf_push(&pre, &lit);
+            }
+            i = (rp < count) ? (rp + 1u) : count;
+            continue;
+        }
+        if (wasmicc_tok_is_ident_str(&toks[i], "__has_embed") &&
+            i + 1u < count && wasmicc_tok_is_punct(&toks[i + 1u], "(")) {
+            size_t rp = wasmicc_pp_find_matching_rparen(toks, count, i + 1u);
+            size_t inner = i + 2u;
+            int angled = 0;
+            const char *hname = wasmicc_pp_parse_header_arg(pp, toks, rp, &inner, &angled);
+            int has_limit = 0;
+            int64_t limit_val = 0;
+            const char *res_str = "0";
+            while (inner < rp) {
+                if (wasmicc_tok_is_ident_str(&toks[inner], "limit") &&
+                    inner + 1u < rp && wasmicc_tok_is_punct(&toks[inner + 1u], "(")) {
+                    size_t prp = wasmicc_pp_find_matching_rparen(toks, rp, inner + 1u);
+                    limit_val = wasmicc_pp_eval_if_expr(
+                        pp, cur_file, &toks[inner + 2u], prp > inner + 2u ? prp - (inner + 2u) : 0u);
+                    has_limit = 1;
+                    inner = (prp < rp) ? (prp + 1u) : rp;
+                } else {
+                    inner++;
+                }
+            }
+            if (hname != NULL) {
+                wasmicc_file_id fid = wasmicc_pp_resolve_include(pp, cur_file, hname, angled);
+                if (fid != WASMICC_FILE_INVALID) {
+                    const wasmicc_source_file *sf = wasmicc_source_get_file(pp->src, fid);
+                    size_t eff_len = sf != NULL ? sf->len : 0u;
+                    if (has_limit) {
+                        if (limit_val <= 0) {
+                            eff_len = 0u;
+                        } else if ((size_t)limit_val < eff_len) {
+                            eff_len = (size_t)limit_val;
+                        }
+                    }
+                    res_str = (eff_len == 0u) ? "2" : "1";
+                }
+            }
+            {
+                wasmicc_tok lit;
+                memset(&lit, 0, sizeof(lit));
+                lit.kind = WASMICC_TOK_INT_LIT;
+                lit.span = toks[i].span;
+                lit.text = res_str;
+                lit.text_len = 1u;
+                wasmicc_tok_buf_push(&pre, &lit);
+            }
+            i = (rp < count) ? (rp + 1u) : count;
+            continue;
+        }
+        if (wasmicc_tok_is_ident_str(&toks[i], "__has_c_attribute") &&
+            i + 1u < count && wasmicc_tok_is_punct(&toks[i + 1u], "(")) {
+            size_t rp = wasmicc_pp_find_matching_rparen(toks, count, i + 1u);
+            size_t inner = i + 2u;
+            const char *val_str = "0";
+            /* Skip optional vendor:: prefix if present */
+            if (inner + 2u < rp && wasmicc_tok_is_punct(&toks[inner + 1u], ":") &&
+                wasmicc_tok_is_punct(&toks[inner + 2u], ":")) {
+                inner += 3u;
+            }
+            if (inner < rp && toks[inner].kind == WASMICC_TOK_IDENT) {
+                val_str = wasmicc_pp_has_c_attribute_val(toks[inner].text, toks[inner].text_len);
+            }
+            {
+                wasmicc_tok lit;
+                memset(&lit, 0, sizeof(lit));
+                lit.kind = WASMICC_TOK_INT_LIT;
+                lit.span = toks[i].span;
+                lit.text = val_str;
+                lit.text_len = (uint32_t)strlen(val_str);
+                wasmicc_tok_buf_push(&pre, &lit);
+            }
+            i = (rp < count) ? (rp + 1u) : count;
             continue;
         }
         wasmicc_tok_buf_push(&pre, &toks[i]);
@@ -1230,6 +1441,154 @@ static void wasmicc_pp_handle_include(
     wasmicc_pp_process_file_internal(pp, target_fid, out);
 }
 
+static void wasmicc_pp_handle_embed(
+    wasmicc_pp *pp,
+    wasmicc_file_id file_id,
+    const wasmicc_tok *line,
+    size_t count,
+    wasmicc_tok_buf *out
+)
+{
+    size_t pos = 0u;
+    int angled = 0;
+    const char *header_name = NULL;
+    int has_limit = 0;
+    int64_t limit_val = 0;
+    const wasmicc_tok *prefix_toks = NULL;
+    size_t prefix_len = 0u;
+    const wasmicc_tok *suffix_toks = NULL;
+    size_t suffix_len = 0u;
+    const wasmicc_tok *if_empty_toks = NULL;
+    size_t if_empty_len = 0u;
+    wasmicc_file_id target_fid;
+    const wasmicc_source_file *sf;
+    size_t eff_len;
+    size_t b;
+    wasmicc_span ref_span;
+
+    if (count == 0u) {
+        return;
+    }
+    ref_span = line[0].span;
+    if (line[0].kind != WASMICC_TOK_STR_LIT && !wasmicc_tok_is_punct(&line[0], "<")) {
+        wasmicc_tok_buf exp;
+        exp.arena = pp->arena;
+        exp.items = NULL;
+        exp.count = 0u;
+        exp.cap = 0u;
+        wasmicc_pp_expand_range(pp, line, count, &exp);
+        line = exp.items;
+        count = exp.count;
+        if (count == 0u) {
+            return;
+        }
+    }
+
+    header_name = wasmicc_pp_parse_header_arg(pp, line, count, &pos, &angled);
+    if (header_name == NULL) {
+        if (pp->diags != NULL) {
+            wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, ref_span, "invalid #embed syntax", NULL);
+        }
+        return;
+    }
+
+    while (pos < count) {
+        if (line[pos].kind == WASMICC_TOK_IDENT &&
+            pos + 1u < count && wasmicc_tok_is_punct(&line[pos + 1u], "(")) {
+            size_t rp = wasmicc_pp_find_matching_rparen(line, count, pos + 1u);
+            const wasmicc_tok *inner = &line[pos + 2u];
+            size_t inner_len = rp > pos + 2u ? rp - (pos + 2u) : 0u;
+            if (wasmicc_tok_is_ident_str(&line[pos], "limit")) {
+                has_limit = 1;
+                limit_val = wasmicc_pp_eval_if_expr(pp, file_id, inner, inner_len);
+                if (limit_val < 0) {
+                    if (pp->diags != NULL) {
+                        wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, line[pos].span, "negative #embed limit", NULL);
+                    }
+                    limit_val = 0;
+                }
+            } else if (wasmicc_tok_is_ident_str(&line[pos], "prefix")) {
+                prefix_toks = inner;
+                prefix_len = inner_len;
+            } else if (wasmicc_tok_is_ident_str(&line[pos], "suffix")) {
+                suffix_toks = inner;
+                suffix_len = inner_len;
+            } else if (wasmicc_tok_is_ident_str(&line[pos], "if_empty")) {
+                if_empty_toks = inner;
+                if_empty_len = inner_len;
+            }
+            pos = (rp < count) ? (rp + 1u) : count;
+        } else {
+            pos++;
+        }
+    }
+
+    target_fid = wasmicc_pp_resolve_include(pp, file_id, header_name, angled);
+    if (target_fid == WASMICC_FILE_INVALID) {
+        if (pp->diags != NULL) {
+            wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, ref_span, "#embed file not found", NULL);
+        }
+        return;
+    }
+
+    sf = wasmicc_source_get_file(pp->src, target_fid);
+    eff_len = sf != NULL ? sf->len : 0u;
+    if (has_limit && (size_t)limit_val < eff_len) {
+        eff_len = (size_t)limit_val;
+    }
+
+    if (eff_len == 0u) {
+        if (if_empty_toks != NULL && if_empty_len > 0u) {
+            wasmicc_pp_expand_range(pp, if_empty_toks, if_empty_len, out);
+        }
+        return;
+    }
+
+    if (prefix_toks != NULL && prefix_len > 0u) {
+        wasmicc_pp_expand_range(pp, prefix_toks, prefix_len, out);
+    }
+
+    for (b = 0u; b < eff_len; ++b) {
+        wasmicc_tok tok;
+        char *nbuf;
+        size_t nlen;
+        if (b > 0u) {
+            wasmicc_tok comma;
+            uint16_t comma_id = 0u;
+            if (pp->opts.tables != NULL) {
+                size_t k;
+                for (k = 0u; k < pp->opts.tables->punctuator_count; ++k) {
+                    if (pp->opts.tables->punctuators[k].text != NULL &&
+                        strcmp(pp->opts.tables->punctuators[k].text, ",") == 0) {
+                        comma_id = pp->opts.tables->punctuators[k].id;
+                        break;
+                    }
+                }
+            }
+            memset(&comma, 0, sizeof(comma));
+            comma.kind = WASMICC_TOK_PUNCT;
+            comma.subkind = comma_id;
+            comma.span = ref_span;
+            comma.text = ",";
+            comma.text_len = 1u;
+            wasmicc_tok_buf_push(out, &comma);
+        }
+        nbuf = (char *)wasmicc_arena_alloc(pp->arena, 4u);
+        nlen = wasmicc_fmt_u32_str((uint8_t)sf->data[b], nbuf != NULL ? nbuf : "");
+        memset(&tok, 0, sizeof(tok));
+        tok.kind = WASMICC_TOK_INT_LIT;
+        tok.flags = WASMICC_TOK_SPACE;
+        tok.span = ref_span;
+        tok.text = nbuf != NULL ? nbuf : "0";
+        tok.text_len = (uint32_t)nlen;
+        wasmicc_tok_buf_push(out, &tok);
+    }
+
+    if (suffix_toks != NULL && suffix_len > 0u) {
+        wasmicc_pp_expand_range(pp, suffix_toks, suffix_len, out);
+    }
+}
+
 static int wasmicc_pp_process_file_internal(
     wasmicc_pp *pp,
     wasmicc_file_id file_id,
@@ -1291,7 +1650,7 @@ static int wasmicc_pp_process_file_internal(
                         break;
                     }
                     {
-                        int cond = active ? (wasmicc_pp_eval_if_expr(pp, rest, rest_count) != 0) : 0;
+                        int cond = active ? (wasmicc_pp_eval_if_expr(pp, file_id, rest, rest_count) != 0) : 0;
                         wasmicc_if_frame *f = &pp->if_stack[pp->if_depth++];
                         f->parent_active = active;
                         f->active = active && cond;
@@ -1322,7 +1681,7 @@ static int wasmicc_pp_process_file_internal(
                     if (pp->if_depth > base_if_depth) {
                         wasmicc_if_frame *f = &pp->if_stack[pp->if_depth - 1u];
                         if (f->parent_active && !f->any_taken) {
-                            int cond = wasmicc_pp_eval_if_expr(pp, rest, rest_count) != 0;
+                            int cond = wasmicc_pp_eval_if_expr(pp, file_id, rest, rest_count) != 0;
                             f->active = cond;
                             f->any_taken = cond;
                         } else {
@@ -1361,6 +1720,8 @@ static int wasmicc_pp_process_file_internal(
                     }
                 } else if (wasmicc_tok_is_ident_str(dir, "include")) {
                     wasmicc_pp_handle_include(pp, file_id, rest, rest_count, out);
+                } else if (wasmicc_tok_is_ident_str(dir, "embed")) {
+                    wasmicc_pp_handle_embed(pp, file_id, rest, rest_count, out);
                 } else if (wasmicc_tok_is_ident_str(dir, "pragma")) {
                     if (rest_count > 0u && wasmicc_tok_is_ident_str(&rest[0], "once")) {
                         wasmicc_pp_mark_once(pp, file_id);

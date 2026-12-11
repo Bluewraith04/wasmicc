@@ -34,7 +34,10 @@ typedef struct wasmicc_c_field {
     const char *name;
     const wasmicc_c_type *type;
     uint32_t offset;
+    uint32_t explicit_align;
     int is_bitfield;
+    int is_anon;
+    int is_promoted;
     uint8_t bit_width;
     uint8_t bit_offset;
 } wasmicc_c_field;
@@ -69,6 +72,10 @@ wasmicc_c_type *wasmicc_c_type_func(
     int is_variadic
 );
 
+void wasmicc_c_type_layout_struct_arena(
+    wasmicc_arena *arena, wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count);
+void wasmicc_c_type_layout_union_arena(
+    wasmicc_arena *arena, wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count);
 void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count);
 void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count);
 
@@ -77,6 +84,7 @@ int wasmicc_c_type_is_float(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_signed(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_ptr(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_scalar(const wasmicc_c_type *ty);
+int wasmicc_c_type_equal(const wasmicc_c_type *a, const wasmicc_c_type *b);
 const wasmicc_c_field *wasmicc_c_type_find_field(const wasmicc_c_type *ty, const char *name);
 
 #endif /* WASMICC_C_TYPE_H */
