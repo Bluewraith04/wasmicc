@@ -11,6 +11,9 @@ import { runStbTests } from "./stb_tests.mjs";
 import { runC11C23Tests } from "./c11_c23_tests.mjs";
 import { runDiagTests } from "./diag_tests.mjs";
 import { runDebugTests } from "./debug_tests.mjs";
+import { runConformanceTests } from "./conformance_tests.mjs";
+import { runPerfBench } from "./perf_bench.mjs";
+import { buildWasmCompiler } from "../scripts/build_wasm.mjs";
 
 const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
@@ -168,6 +171,22 @@ await runStbTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runC11C23Tests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runDiagTests({ WASMICC, OUT_DIR, fail });
 await runDebugTests({ WASMICC, OUT_DIR, FEATURES, fail });
+await runConformanceTests({ WASMICC, OUT_DIR, FEATURES, fail });
+try {
+    const wasmRes = buildWasmCompiler();
+    if (wasmRes.rawBytes > 350 * 1024) {
+        fail(`wasmicc.wasm raw size ${wasmRes.rawBytes} exceeds 350 KB`);
+    }
+    if (wasmRes.gzBytes > 120 * 1024) {
+        fail(`wasmicc.wasm gz size ${wasmRes.gzBytes} exceeds 120 KB`);
+    }
+} catch (err) {
+    fail(`buildWasmCompiler failed: ${err && err.message ? err.message : String(err)}`);
+}
+const perfRes = await runPerfBench({ WASMICC, OUT_DIR, fail });
+if (!perfRes || perfRes.geomean > 5.0) {
+    fail(`NFR-PERF-05 failed: geomean=${perfRes ? perfRes.geomean.toFixed(2) : "null"} > 5.00x`);
+}
 
 if (failures > 0) {
     console.error(`[harness] FAILED: ${failures} failure(s)`);

@@ -106,3 +106,22 @@ target("wasmicc_c_tests")
         end
     end)
 target_end()
+
+target("wasmicc_fuzz")
+    set_kind("binary")
+    add_deps("wasmicc_core", "wasmicc_c")
+    add_files("tests/test_fuzz.c")
+    if has_config("WASMICC_WITH_CPP") then
+        add_defines("WASMICC_WITH_CPP=1")
+    else
+        add_defines("WASMICC_WITH_CPP=0")
+    end
+    on_load(function (target)
+        ---@diagnostic disable-next-line: undefined-field
+        local tc = target:toolchain("zigcc")
+        if tc then
+            ---@diagnostic disable-next-line: redundant-parameter
+            target:set("toolset", "ld", tc:config("toolset_cc"))
+        end
+    end)
+target_end()

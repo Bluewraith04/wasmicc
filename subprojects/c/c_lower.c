@@ -6,6 +6,7 @@ typedef struct wasmicc_c_sym_map {
     const wasmicc_c_sym *sym;
     uint32_t id; /* func index, data addr, local idx, or frame offset */
     int is_frame;
+    int is_static_data;
     int is_vla;
     uint32_t vla_size_local;
 } wasmicc_c_sym_map;
@@ -62,6 +63,13 @@ static const char *c_type_name(const wasmicc_c_type *ty)
     case WASMICC_CTYPE_FUNC:   return "func";
     default:                   return "unknown";
     }
+}
+
+static int is_promoted_signed(const wasmicc_c_type *ty)
+{
+    if (ty == NULL) return 1;
+    if (ty->kind >= WASMICC_CTYPE_BOOL && ty->kind <= WASMICC_CTYPE_USHORT) return 1;
+    return wasmicc_c_type_is_signed(ty);
 }
 
 /* Traps on null/guard-zone dereference (addr < 16) and detectable use-after-return (49152 <= addr < SP). */
@@ -131,6 +139,7 @@ static wasmicc_c_sym_map *add_sym_map(
     if (existing != NULL) {
         existing->id = id;
         existing->is_frame = is_frame;
+        existing->is_static_data = 0;
         existing->is_vla = 0;
         existing->vla_size_local = 0u;
         return existing;
@@ -153,6 +162,7 @@ static wasmicc_c_sym_map *add_sym_map(
         m->sym = sym;
         m->id = id;
         m->is_frame = is_frame;
+        m->is_static_data = 0;
         m->is_vla = 0;
         m->vla_size_local = 0u;
         return m;
@@ -285,6 +295,17 @@ static void emit_cast(wasmicc_c_lower_ctx *ctx, const wasmicc_c_type *from, cons
         wasmicc_ir_emit(ctx->mod, ctx->cur_fn, to_sig ? WASMICC_OP_I64_TRUNC_SAT_F64_S : WASMICC_OP_I64_TRUNC_SAT_F64_U);
     }
 }
+
+static void write_global_scalar(
+    wasmicc_c_lower_ctx *ctx,
+    uint32_t data_id,
+    uint8_t *buf,
+    uint32_t buf_sz,
+    uint32_t offset,
+    const wasmicc_c_field *field,
+    const wasmicc_c_type *ty,
+    const wasmicc_c_expr *val
+);
 
 static void emit_bitfield_load(wasmicc_c_lower_ctx *ctx, const wasmicc_c_field *f)
 {
@@ -492,7 +513,7 @@ static int lower_lvalue(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FUNC_ADDR, m->id);
             return 1;
         }
-        if (e->as.ident.sym->kind == WASMICC_CSYM_GLOBAL) {
+        if (e->as.ident.sym->kind == WASMICC_CSYM_GLOBAL || m->is_static_data) {
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_DATA_ADDR, m->id);
             return 1;
         }
@@ -668,7 +689,7 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
             break;
         }
-        if (e->as.ident.sym->kind == WASMICC_CSYM_GLOBAL) {
+        if (e->as.ident.sym->kind == WASMICC_CSYM_GLOBAL || m->is_static_data) {
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_DATA_ADDR, m->id);
             if ((e->as.ident.sym->type == NULL || e->as.ident.sym->type->kind != WASMICC_CTYPE_ARRAY) &&
                 !is_aggregate_type(e->type)) {
@@ -757,7 +778,7 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
                 ? (int32_t)e->type->pointee->size : 1;
             if (opnd->kind == WASMICC_CEXPR_IDENT) {
                 wasmicc_c_sym_map *m = find_sym_map(ctx, opnd->as.ident.sym);
-                if (m != NULL && !m->is_frame && opnd->as.ident.sym->kind != WASMICC_CSYM_GLOBAL) {
+                if (m != NULL && !m->is_frame && !m->is_static_data && opnd->as.ident.sym->kind != WASMICC_CSYM_GLOBAL) {
                     if (!is_pre) {
                         wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
                     }
@@ -1191,7 +1212,7 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
 
             if (lhs->kind == WASMICC_CEXPR_IDENT) {
                 wasmicc_c_sym_map *m = find_sym_map(ctx, lhs->as.ident.sym);
-                if (m != NULL && !m->is_frame && lhs->as.ident.sym->kind != WASMICC_CSYM_GLOBAL) {
+                if (m != NULL && !m->is_frame && !m->is_static_data && lhs->as.ident.sym->kind != WASMICC_CSYM_GLOBAL) {
                     if (is_compound) {
                         wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
                         lower_expr(ctx, rhs);
@@ -1243,7 +1264,21 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
             break;
         }
 
-        /* Pointer arithmetic scaling */
+        /* Pointer arithmetic scaling & pointer difference */
+        if (lhs->type != NULL && lhs->type->kind == WASMICC_CTYPE_PTR &&
+            rhs->type != NULL && rhs->type->kind == WASMICC_CTYPE_PTR &&
+            op == WASMICC_CBIN_SUB) {
+            uint32_t esize = (lhs->type->pointee != NULL && lhs->type->pointee->size > 0u)
+                ? lhs->type->pointee->size : 1u;
+            lower_expr(ctx, lhs);
+            lower_expr(ctx, rhs);
+            wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SUB);
+            if (esize > 1u) {
+                wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)esize);
+                wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_DIV_S);
+            }
+            break;
+        }
         if (lhs->type != NULL && lhs->type->kind == WASMICC_CTYPE_PTR &&
             (op == WASMICC_CBIN_ADD || op == WASMICC_CBIN_SUB) &&
             (rhs->type == NULL || rhs->type->kind != WASMICC_CTYPE_PTR)) {
@@ -1259,14 +1294,33 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
             wasmicc_ir_emit(ctx->mod, ctx->cur_fn, op == WASMICC_CBIN_ADD ? WASMICC_OP_I32_ADD : WASMICC_OP_I32_SUB);
             break;
         }
+        if (rhs->type != NULL && rhs->type->kind == WASMICC_CTYPE_PTR &&
+            op == WASMICC_CBIN_ADD &&
+            (lhs->type == NULL || lhs->type->kind != WASMICC_CTYPE_PTR)) {
+            uint32_t esize = (rhs->type->pointee != NULL && rhs->type->pointee->size > 0u)
+                ? rhs->type->pointee->size : 1u;
+            lower_expr(ctx, lhs);
+            emit_cast(ctx, lhs->type, wasmicc_c_type_prim(WASMICC_CTYPE_INT));
+            if (esize != 1u) {
+                wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)esize);
+                wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_MUL);
+            }
+            lower_expr(ctx, rhs);
+            wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_ADD);
+            break;
+        }
 
         {
             wasmicc_ir_vtype lvt = type_to_ir(lhs->type);
             wasmicc_ir_vtype rvt = type_to_ir(rhs->type);
             int is_f64 = (lvt == WASMICC_IR_F64 || rvt == WASMICC_IR_F64);
             int is_f32 = (!is_f64 && (lvt == WASMICC_IR_F32 || rvt == WASMICC_IR_F32));
-            int is_i64 = (!is_f64 && !is_f32 && (lvt == WASMICC_IR_I64 || rvt == WASMICC_IR_I64));
-            int is_signed = wasmicc_c_type_is_signed(lhs->type) && wasmicc_c_type_is_signed(rhs->type);
+            int is_shift = (op == WASMICC_CBIN_SHL || op == WASMICC_CBIN_SHR);
+            int is_i64 = (!is_f64 && !is_f32 &&
+                          (is_shift ? (lvt == WASMICC_IR_I64) : (lvt == WASMICC_IR_I64 || rvt == WASMICC_IR_I64)));
+            int is_signed = is_shift
+                ? is_promoted_signed(lhs->type)
+                : (is_promoted_signed(lhs->type) && is_promoted_signed(rhs->type));
             const wasmicc_c_type *common_ty = is_f64
                 ? wasmicc_c_type_prim(WASMICC_CTYPE_DOUBLE)
                 : (is_f32 ? wasmicc_c_type_prim(WASMICC_CTYPE_FLOAT) : NULL);
@@ -1284,6 +1338,8 @@ static void lower_expr(wasmicc_c_lower_ctx *ctx, const wasmicc_c_expr *e)
             } else if (is_i64 && rvt == WASMICC_IR_I32) {
                 wasmicc_ir_emit(ctx->mod, ctx->cur_fn,
                     wasmicc_c_type_is_signed(rhs->type) ? WASMICC_OP_I64_EXTEND_I32_S : WASMICC_OP_I64_EXTEND_I32_U);
+            } else if (!is_i64 && rvt == WASMICC_IR_I64) {
+                wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_WRAP_I64);
             }
 
             if (is_f64) {
@@ -1466,7 +1522,33 @@ static void lower_stmt(wasmicc_c_lower_ctx *ctx, const wasmicc_c_stmt *s)
     case WASMICC_CSTMT_VAR_DECL: {
         const wasmicc_c_sym *sym = s->as.var_decl.sym;
         if (sym == NULL) break;
-        if (sym->vla_len_expr != NULL) {
+        if (sym->is_static && !sym->is_extern) {
+            uint32_t sz = (sym->type != NULL && sym->type->size > 0u) ? sym->type->size : 4u;
+            uint32_t al = (sym->type != NULL && sym->type->align > 0u) ? sym->type->align : 4u;
+            uint8_t *buf;
+            uint32_t addr;
+            wasmicc_c_sym_map *m;
+            if (sym->explicit_align > al) al = sym->explicit_align;
+            buf = (uint8_t *)wasmicc_arena_calloc(ctx->arena, sz, 1u);
+            addr = wasmicc_ir_add_data_obj(ctx->mod, NULL, 1, 0, buf, sz, al);
+            m = add_sym_map(ctx, sym, addr, 0);
+            if (m != NULL) m->is_static_data = 1;
+            if (s->as.var_decl.init != NULL && addr < ctx->mod->data_obj_count &&
+                ctx->mod->data_objs[addr].bytes != NULL) {
+                const wasmicc_c_expr *init_e = s->as.var_decl.init;
+                uint8_t *dbuf = ctx->mod->data_objs[addr].bytes;
+                if (init_e->kind == WASMICC_CEXPR_INIT_LIST) {
+                    size_t k;
+                    for (k = 0u; k < init_e->as.init_list.item_count; ++k) {
+                        const wasmicc_c_init_item *it = &init_e->as.init_list.items[k];
+                        write_global_scalar(
+                            ctx, addr, dbuf, sz, it->offset, it->field, it->target_type, it->value);
+                    }
+                } else {
+                    write_global_scalar(ctx, addr, dbuf, sz, 0u, NULL, sym->type, init_e);
+                }
+            }
+        } else if (sym->vla_len_expr != NULL) {
             uint32_t esize = (sym->type != NULL && sym->type->elem != NULL && sym->type->elem->size > 0u)
                 ? sym->type->elem->size : 1u;
             uint32_t size_local = wasmicc_ir_func_add_local(ctx->cur_fn, WASMICC_IR_I32);
@@ -2487,10 +2569,44 @@ static void write_global_scalar(
         val->as.unary.operand != NULL && ctx != NULL) {
         const wasmicc_c_expr *opnd = val->as.unary.operand;
         uint32_t addend = 0u;
-        while (opnd->kind == WASMICC_CEXPR_MEMBER && !opnd->as.member.is_arrow &&
-               opnd->as.member.field != NULL) {
-            addend += opnd->as.member.field->offset;
-            opnd = opnd->as.member.base;
+        if (opnd->kind == WASMICC_CEXPR_COMPOUND_LIT) {
+            const wasmicc_c_type *cty = opnd->as.compound_lit.target_type;
+            uint32_t csz = (cty != NULL && cty->size > 0u) ? cty->size : 4u;
+            uint32_t cal = (cty != NULL && cty->align > 0u) ? cty->align : 4u;
+            uint8_t *zbuf = (uint8_t *)wasmicc_arena_calloc(ctx->arena, csz, 1u);
+            uint32_t cid = wasmicc_ir_add_data_obj(ctx->mod, NULL, 1, 0, zbuf, csz, cal);
+            if (cid < ctx->mod->data_obj_count && ctx->mod->data_objs[cid].bytes != NULL &&
+                opnd->as.compound_lit.init != NULL) {
+                const wasmicc_c_expr *ce = opnd->as.compound_lit.init;
+                uint8_t *cbuf = ctx->mod->data_objs[cid].bytes;
+                if (ce->kind == WASMICC_CEXPR_INIT_LIST) {
+                    size_t k;
+                    for (k = 0u; k < ce->as.init_list.item_count; ++k) {
+                        const wasmicc_c_init_item *it = &ce->as.init_list.items[k];
+                        write_global_scalar(ctx, cid, cbuf, csz, it->offset, it->field, it->target_type, it->value);
+                    }
+                } else {
+                    write_global_scalar(ctx, cid, cbuf, csz, 0u, NULL, cty, ce);
+                }
+            }
+            wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_DATA, cid, 0u);
+            return;
+        }
+        for (;;) {
+            if (opnd->kind == WASMICC_CEXPR_MEMBER && !opnd->as.member.is_arrow &&
+                opnd->as.member.field != NULL) {
+                addend += opnd->as.member.field->offset;
+                opnd = opnd->as.member.base;
+            } else if (opnd->kind == WASMICC_CEXPR_INDEX && opnd->as.index_op.base != NULL) {
+                int64_t idx = 0;
+                uint32_t esz = (opnd->type != NULL && opnd->type->size > 0u) ? opnd->type->size : 1u;
+                if (eval_global_int(opnd->as.index_op.index, &idx)) {
+                    addend += (uint32_t)((int32_t)idx * (int32_t)esz);
+                }
+                opnd = opnd->as.index_op.base;
+            } else {
+                break;
+            }
         }
         if (opnd->kind == WASMICC_CEXPR_IDENT && opnd->as.ident.sym != NULL) {
             wasmicc_c_sym_map *m = find_sym_map(ctx, opnd->as.ident.sym);
@@ -2579,6 +2695,33 @@ int wasmicc_c_lower(
                 continue;
             }
             is_ext = d->sym->is_extern && d->init == NULL;
+            {
+                uint32_t existing = UINT32_MAX;
+                size_t j;
+                if (d->sym->name != NULL) {
+                    for (j = 0u; j < out_mod->data_obj_count; ++j) {
+                        if (out_mod->data_objs[j].name != NULL &&
+                            strcmp(out_mod->data_objs[j].name, d->sym->name) == 0 &&
+                            !out_mod->data_objs[j].is_static && !d->sym->is_static) {
+                            existing = (uint32_t)j;
+                            break;
+                        }
+                    }
+                }
+                if (existing != UINT32_MAX) {
+                    wasmicc_ir_data_obj *eobj = &out_mod->data_objs[existing];
+                    if (d->init != NULL || (!is_ext && eobj->is_extern)) {
+                        eobj->is_extern = 0;
+                        if (sz > eobj->size || eobj->bytes == NULL) {
+                            eobj->size = sz;
+                            eobj->bytes = (uint8_t *)wasmicc_arena_calloc(arena, sz, 1u);
+                        }
+                        if (al > eobj->align) eobj->align = al;
+                    }
+                    add_sym_map(&ctx, d->sym, existing, 0);
+                    continue;
+                }
+            }
             buf = is_ext ? NULL : (uint8_t *)wasmicc_arena_calloc(arena, sz, 1u);
             addr = wasmicc_ir_add_data_obj(
                 out_mod, d->sym->name, d->sym->is_static, is_ext, buf, sz, al);

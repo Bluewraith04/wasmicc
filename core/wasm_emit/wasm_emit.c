@@ -784,14 +784,28 @@ int wasmicc_wasm_emit(
     }
 
     /* 4. Table section (funcref, slot 0 reserved for NULL) */
-    if (table_func_count > 0u) {
-        wasmicc_byte_buf sec;
-        buf_init(&sec, arena, 16u);
-        buf_uleb128(&sec, 1u);
-        buf_u8(&sec, 0x70u); /* funcref */
-        buf_u8(&sec, 0x00u); /* min only */
-        buf_uleb128(&sec, (uint32_t)(1u + table_func_count));
-        buf_section(&out, 4u, &sec);
+    {
+        int need_table = (table_func_count > 0u);
+        for (i = 0u; i < mod->func_count && !need_table; ++i) {
+            const wasmicc_ir_func *fn = mod->funcs[i];
+            size_t opi;
+            if (fn->is_import || fn->is_extern) continue;
+            for (opi = 0u; opi < fn->op_count; ++opi) {
+                if (fn->ops[opi].kind == WASMICC_OP_CALL_INDIRECT) {
+                    need_table = 1;
+                    break;
+                }
+            }
+        }
+        if (need_table) {
+            wasmicc_byte_buf sec;
+            buf_init(&sec, arena, 16u);
+            buf_uleb128(&sec, 1u);
+            buf_u8(&sec, 0x70u); /* funcref */
+            buf_u8(&sec, 0x00u); /* min only */
+            buf_uleb128(&sec, (uint32_t)(1u + table_func_count));
+            buf_section(&out, 4u, &sec);
+        }
     }
 
     /* 5. Memory section */
