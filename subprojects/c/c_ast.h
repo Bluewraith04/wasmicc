@@ -16,7 +16,8 @@ typedef enum wasmicc_c_sym_kind {
     WASMICC_CSYM_PARAM,
     WASMICC_CSYM_GLOBAL,
     WASMICC_CSYM_FUNC,
-    WASMICC_CSYM_TYPEDEF
+    WASMICC_CSYM_TYPEDEF,
+    WASMICC_CSYM_ENUM_CONST
 } wasmicc_c_sym_kind;
 
 typedef struct wasmicc_c_sym {
@@ -27,11 +28,15 @@ typedef struct wasmicc_c_sym {
     int is_extern;
     int addr_taken;
     uint32_t local_index;
+    int64_t enum_val;
+    wasmicc_c_expr *vla_len_expr;
+    uint32_t vla_size_local;
     wasmicc_span span;
 } wasmicc_c_sym;
 
 typedef enum wasmicc_c_expr_kind {
     WASMICC_CEXPR_INT_LIT = 0,
+    WASMICC_CEXPR_FLOAT_LIT,
     WASMICC_CEXPR_STR_LIT,
     WASMICC_CEXPR_IDENT,
     WASMICC_CEXPR_UNARY,
@@ -42,8 +47,26 @@ typedef enum wasmicc_c_expr_kind {
     WASMICC_CEXPR_SIZEOF_EXPR,
     WASMICC_CEXPR_CALL,
     WASMICC_CEXPR_INDEX,
-    WASMICC_CEXPR_MEMBER
+    WASMICC_CEXPR_MEMBER,
+    WASMICC_CEXPR_VA_START,
+    WASMICC_CEXPR_VA_ARG,
+    WASMICC_CEXPR_VA_END,
+    WASMICC_CEXPR_VA_COPY,
+    WASMICC_CEXPR_INIT_LIST,
+    WASMICC_CEXPR_COMPOUND_LIT,
+    WASMICC_CEXPR_BUILTIN_MEM_SIZE,
+    WASMICC_CEXPR_BUILTIN_MEM_GROW,
+    WASMICC_CEXPR_BUILTIN_MEM_COPY,
+    WASMICC_CEXPR_BUILTIN_MEM_FILL,
+    WASMICC_CEXPR_BUILTIN_TRAP
 } wasmicc_c_expr_kind;
+
+typedef struct wasmicc_c_init_item {
+    uint32_t offset;
+    const wasmicc_c_field *field;
+    const wasmicc_c_type *target_type;
+    wasmicc_c_expr *value;
+} wasmicc_c_init_item;
 
 typedef enum wasmicc_c_unop {
     WASMICC_CUNOP_POS = 0,
@@ -83,6 +106,11 @@ typedef enum wasmicc_c_binop {
     WASMICC_CBIN_MUL_ASSIGN,
     WASMICC_CBIN_DIV_ASSIGN,
     WASMICC_CBIN_MOD_ASSIGN,
+    WASMICC_CBIN_SHL_ASSIGN,
+    WASMICC_CBIN_SHR_ASSIGN,
+    WASMICC_CBIN_AND_ASSIGN,
+    WASMICC_CBIN_XOR_ASSIGN,
+    WASMICC_CBIN_OR_ASSIGN,
     WASMICC_CBIN_COMMA
 } wasmicc_c_binop;
 
@@ -94,6 +122,9 @@ struct wasmicc_c_expr {
         struct {
             int64_t val;
         } int_lit;
+        struct {
+            double val;
+        } float_lit;
         struct {
             const char *bytes;
             size_t len;
@@ -137,6 +168,24 @@ struct wasmicc_c_expr {
             const wasmicc_c_field *field;
             int is_arrow;
         } member;
+        struct {
+            wasmicc_c_expr *ap;
+            wasmicc_c_expr *arg2;
+            const wasmicc_c_type *arg_type;
+        } va_op;
+        struct {
+            wasmicc_c_init_item *items;
+            size_t item_count;
+        } init_list;
+        struct {
+            const wasmicc_c_type *target_type;
+            wasmicc_c_expr *init;
+        } compound_lit;
+        struct {
+            wasmicc_c_expr *dst;
+            wasmicc_c_expr *src;
+            wasmicc_c_expr *len;
+        } mem_op;
     } as;
 };
 
@@ -151,7 +200,11 @@ typedef enum wasmicc_c_stmt_kind {
     WASMICC_CSTMT_FOR,
     WASMICC_CSTMT_BREAK,
     WASMICC_CSTMT_CONTINUE,
-    WASMICC_CSTMT_RETURN
+    WASMICC_CSTMT_RETURN,
+    WASMICC_CSTMT_SWITCH,
+    WASMICC_CSTMT_CASE,
+    WASMICC_CSTMT_LABEL,
+    WASMICC_CSTMT_GOTO
 } wasmicc_c_stmt_kind;
 
 struct wasmicc_c_stmt {
@@ -187,6 +240,22 @@ struct wasmicc_c_stmt {
         struct {
             wasmicc_c_expr *expr;
         } ret_stmt;
+        struct {
+            wasmicc_c_expr *expr;
+            wasmicc_c_stmt *body;
+        } switch_stmt;
+        struct {
+            int64_t val;
+            int is_default;
+            wasmicc_c_stmt *stmt;
+        } case_stmt;
+        struct {
+            const char *name;
+            wasmicc_c_stmt *stmt;
+        } label_stmt;
+        struct {
+            const char *label;
+        } goto_stmt;
     } as;
 };
 

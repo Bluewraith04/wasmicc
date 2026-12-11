@@ -34,6 +34,9 @@ typedef struct wasmicc_c_field {
     const char *name;
     const wasmicc_c_type *type;
     uint32_t offset;
+    int is_bitfield;
+    uint8_t bit_width;
+    uint8_t bit_offset;
 } wasmicc_c_field;
 
 struct wasmicc_c_type {
@@ -70,6 +73,7 @@ void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, s
 void wasmicc_c_type_layout_union(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count);
 
 int wasmicc_c_type_is_int(const wasmicc_c_type *ty);
+int wasmicc_c_type_is_float(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_signed(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_ptr(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_scalar(const wasmicc_c_type *ty);

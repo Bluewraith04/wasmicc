@@ -90,6 +90,56 @@ typedef enum wasmicc_ir_op_kind {
     WASMICC_OP_I64_EXTEND_I32_S,
     WASMICC_OP_I64_EXTEND_I32_U,
 
+    WASMICC_OP_CONST_F32,
+    WASMICC_OP_CONST_F64,
+    WASMICC_OP_LOAD_F32,
+    WASMICC_OP_LOAD_F64,
+    WASMICC_OP_STORE_F32,
+    WASMICC_OP_STORE_F64,
+
+    WASMICC_OP_F32_NEG,
+    WASMICC_OP_F32_ADD,
+    WASMICC_OP_F32_SUB,
+    WASMICC_OP_F32_MUL,
+    WASMICC_OP_F32_DIV,
+    WASMICC_OP_F32_EQ,
+    WASMICC_OP_F32_NE,
+    WASMICC_OP_F32_LT,
+    WASMICC_OP_F32_LE,
+    WASMICC_OP_F32_GT,
+    WASMICC_OP_F32_GE,
+
+    WASMICC_OP_F64_NEG,
+    WASMICC_OP_F64_ADD,
+    WASMICC_OP_F64_SUB,
+    WASMICC_OP_F64_MUL,
+    WASMICC_OP_F64_DIV,
+    WASMICC_OP_F64_EQ,
+    WASMICC_OP_F64_NE,
+    WASMICC_OP_F64_LT,
+    WASMICC_OP_F64_LE,
+    WASMICC_OP_F64_GT,
+    WASMICC_OP_F64_GE,
+
+    WASMICC_OP_F32_CONVERT_I32_S,
+    WASMICC_OP_F32_CONVERT_I32_U,
+    WASMICC_OP_F32_CONVERT_I64_S,
+    WASMICC_OP_F32_CONVERT_I64_U,
+    WASMICC_OP_F32_DEMOTE_F64,
+    WASMICC_OP_F64_CONVERT_I32_S,
+    WASMICC_OP_F64_CONVERT_I32_U,
+    WASMICC_OP_F64_CONVERT_I64_S,
+    WASMICC_OP_F64_CONVERT_I64_U,
+    WASMICC_OP_F64_PROMOTE_F32,
+    WASMICC_OP_I32_TRUNC_SAT_F32_S,
+    WASMICC_OP_I32_TRUNC_SAT_F32_U,
+    WASMICC_OP_I32_TRUNC_SAT_F64_S,
+    WASMICC_OP_I32_TRUNC_SAT_F64_U,
+    WASMICC_OP_I64_TRUNC_SAT_F32_S,
+    WASMICC_OP_I64_TRUNC_SAT_F32_U,
+    WASMICC_OP_I64_TRUNC_SAT_F64_S,
+    WASMICC_OP_I64_TRUNC_SAT_F64_U,
+
     WASMICC_OP_BLOCK,
     WASMICC_OP_LOOP,
     WASMICC_OP_IF,
@@ -97,11 +147,34 @@ typedef enum wasmicc_ir_op_kind {
     WASMICC_OP_END,
     WASMICC_OP_BR,
     WASMICC_OP_BR_IF,
+    WASMICC_OP_BR_TABLE,
     WASMICC_OP_RETURN,
     WASMICC_OP_DROP,
     WASMICC_OP_CALL,
+    WASMICC_OP_CALL_INDIRECT,
+    WASMICC_OP_MEMORY_COPY,
+    WASMICC_OP_MEMORY_FILL,
+    WASMICC_OP_SP_GET,
+    WASMICC_OP_SP_SET,
+    WASMICC_OP_FUNC_ADDR,
+    WASMICC_OP_MEMORY_SIZE,
+    WASMICC_OP_MEMORY_GROW,
+    WASMICC_OP_DATA_END,
+    WASMICC_OP_HEAP_BASE,
     WASMICC_OP_UNREACHABLE
 } wasmicc_ir_op_kind;
+
+typedef struct wasmicc_ir_br_table {
+    const uint32_t *targets;
+    uint32_t target_count;
+    uint32_t default_target;
+} wasmicc_ir_br_table;
+
+typedef struct wasmicc_ir_sig {
+    wasmicc_ir_vtype *params;
+    size_t param_count;
+    wasmicc_ir_vtype ret_type;
+} wasmicc_ir_sig;
 
 typedef struct wasmicc_ir_op {
     wasmicc_ir_op_kind kind;
@@ -109,9 +182,22 @@ typedef struct wasmicc_ir_op {
         int32_t i32;
         int64_t i64;
         uint32_t u32;
+        float f32;
+        double f64;
         wasmicc_ir_vtype block_type;
+        wasmicc_ir_br_table br_table;
     } imm;
 } wasmicc_ir_op;
+
+typedef struct wasmicc_ir_data_obj {
+    uint32_t id;
+    const char *name;
+    int is_static;
+    int is_extern;
+    uint32_t align;
+    uint32_t size;
+    uint8_t *bytes;
+} wasmicc_ir_data_obj;
 
 typedef struct wasmicc_ir_func {
     uint32_t index;
@@ -120,6 +206,8 @@ typedef struct wasmicc_ir_func {
     const char *import_module;
     const char *import_name;
     int is_import;
+    int is_extern;
+    int is_static;
 
     wasmicc_ir_vtype *param_types;
     size_t param_count;
@@ -146,6 +234,18 @@ typedef struct wasmicc_ir_module {
     uint8_t *data_bytes;
     size_t data_len;
     size_t data_cap;
+
+    wasmicc_ir_data_obj *data_objs;
+    size_t data_obj_count;
+    size_t data_obj_cap;
+
+    uint32_t *table_funcs;
+    size_t table_func_count;
+    size_t table_func_cap;
+
+    wasmicc_ir_sig *indirect_sigs;
+    size_t indirect_sig_count;
+    size_t indirect_sig_cap;
 } wasmicc_ir_module;
 
 void wasmicc_ir_module_init(wasmicc_ir_module *mod, wasmicc_arena *arena);
@@ -169,6 +269,24 @@ wasmicc_ir_func *wasmicc_ir_add_func(
     wasmicc_ir_vtype ret_type
 );
 
+wasmicc_ir_func *wasmicc_ir_add_extern_func(
+    wasmicc_ir_module *mod,
+    const char *name,
+    const wasmicc_ir_vtype *param_types,
+    size_t param_count,
+    wasmicc_ir_vtype ret_type
+);
+
+uint32_t wasmicc_ir_add_data_obj(
+    wasmicc_ir_module *mod,
+    const char *name,
+    int is_static,
+    int is_extern,
+    const void *bytes,
+    size_t len,
+    uint32_t align
+);
+
 uint32_t wasmicc_ir_add_data(
     wasmicc_ir_module *mod,
     const void *bytes,
@@ -183,6 +301,24 @@ void wasmicc_ir_emit(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_
 void wasmicc_ir_emit_i32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, int32_t val);
 void wasmicc_ir_emit_i64(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, int64_t val);
 void wasmicc_ir_emit_u32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, uint32_t val);
+void wasmicc_ir_emit_f32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, float val);
+void wasmicc_ir_emit_f64(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, double val);
 void wasmicc_ir_emit_block(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, wasmicc_ir_vtype bt);
+void wasmicc_ir_emit_br_table(
+    wasmicc_ir_module *mod,
+    wasmicc_ir_func *fn,
+    const uint32_t *targets,
+    uint32_t target_count,
+    uint32_t default_target
+);
+void wasmicc_ir_emit_call_indirect(wasmicc_ir_module *mod, wasmicc_ir_func *fn, uint32_t sig_idx);
+
+uint32_t wasmicc_ir_add_table_func(wasmicc_ir_module *mod, uint32_t func_idx);
+uint32_t wasmicc_ir_add_indirect_sig(
+    wasmicc_ir_module *mod,
+    const wasmicc_ir_vtype *params,
+    size_t param_count,
+    wasmicc_ir_vtype ret_type
+);
 
 #endif /* WASMICC_IR_H */

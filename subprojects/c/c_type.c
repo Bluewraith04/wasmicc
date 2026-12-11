@@ -128,7 +128,7 @@ wasmicc_c_type *wasmicc_c_type_func(
 
 void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, size_t count)
 {
-    uint32_t offset = 0u;
+    uint32_t bit_cursor = 0u;
     uint32_t max_align = 1u;
     size_t i;
 
@@ -139,17 +139,39 @@ void wasmicc_c_type_layout_struct(wasmicc_c_type *ty, wasmicc_c_field *fields, s
         uint32_t al = fields[i].type != NULL && fields[i].type->align > 0u
             ? fields[i].type->align : 1u;
         uint32_t sz = fields[i].type != NULL ? fields[i].type->size : 0u;
-        offset = wasmicc_align_up_u32(offset, al);
-        fields[i].offset = offset;
-        offset += sz;
-        if (al > max_align) {
-            max_align = al;
+        if (fields[i].is_bitfield) {
+            uint32_t unit_bits = (sz > 0u ? sz : 4u) * 8u;
+            uint32_t align_bits = al * 8u;
+            if (fields[i].bit_width == 0u) {
+                uint32_t byte_off = wasmicc_align_up_u32((bit_cursor + 7u) / 8u, al);
+                fields[i].offset = byte_off;
+                fields[i].bit_offset = 0u;
+                bit_cursor = byte_off * 8u;
+            } else {
+                uint32_t rem = bit_cursor % unit_bits;
+                if (rem + fields[i].bit_width > unit_bits) {
+                    bit_cursor = ((bit_cursor + align_bits - 1u) / align_bits) * align_bits;
+                }
+                fields[i].offset = (bit_cursor / unit_bits) * (sz > 0u ? sz : 4u);
+                fields[i].bit_offset = (uint8_t)(bit_cursor % unit_bits);
+                bit_cursor += fields[i].bit_width;
+                if (al > max_align) {
+                    max_align = al;
+                }
+            }
+        } else {
+            uint32_t byte_off = wasmicc_align_up_u32((bit_cursor + 7u) / 8u, al);
+            fields[i].offset = byte_off;
+            bit_cursor = (byte_off + sz) * 8u;
+            if (al > max_align) {
+                max_align = al;
+            }
         }
     }
     ty->fields = fields;
     ty->field_count = count;
     ty->align = max_align;
-    ty->size = wasmicc_align_up_u32(offset, max_align);
+    ty->size = wasmicc_align_up_u32((bit_cursor + 7u) / 8u, max_align);
     ty->is_complete = 1;
 }
 
@@ -187,6 +209,11 @@ int wasmicc_c_type_is_int(const wasmicc_c_type *ty)
         return 0;
     }
     return ty->kind >= WASMICC_CTYPE_BOOL && ty->kind <= WASMICC_CTYPE_ULLONG;
+}
+
+int wasmicc_c_type_is_float(const wasmicc_c_type *ty)
+{
+    return ty != NULL && (ty->kind == WASMICC_CTYPE_FLOAT || ty->kind == WASMICC_CTYPE_DOUBLE);
 }
 
 int wasmicc_c_type_is_signed(const wasmicc_c_type *ty)

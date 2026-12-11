@@ -107,6 +107,69 @@ wasmicc_ir_func *wasmicc_ir_add_func(
     return fn;
 }
 
+wasmicc_ir_func *wasmicc_ir_add_extern_func(
+    wasmicc_ir_module *mod,
+    const char *name,
+    const wasmicc_ir_vtype *param_types,
+    size_t param_count,
+    wasmicc_ir_vtype ret_type
+)
+{
+    wasmicc_ir_func *fn = wasmicc_ir_alloc_func(mod, name, param_types, param_count, ret_type);
+    if (fn != NULL) {
+        fn->is_extern = 1;
+    }
+    return fn;
+}
+
+uint32_t wasmicc_ir_add_data_obj(
+    wasmicc_ir_module *mod,
+    const char *name,
+    int is_static,
+    int is_extern,
+    const void *bytes,
+    size_t len,
+    uint32_t align
+)
+{
+    uint32_t id;
+    wasmicc_ir_data_obj *obj;
+
+    if (mod == NULL || mod->arena == NULL) {
+        return 0u;
+    }
+    if (mod->data_obj_count == mod->data_obj_cap) {
+        size_t nc = mod->data_obj_cap == 0u ? 16u : mod->data_obj_cap * 2u;
+        wasmicc_ir_data_obj *no = (wasmicc_ir_data_obj *)wasmicc_arena_alloc(
+            mod->arena, nc * sizeof(wasmicc_ir_data_obj));
+        if (no == NULL) {
+            return 0u;
+        }
+        if (mod->data_obj_count > 0u) {
+            memcpy(no, mod->data_objs, mod->data_obj_count * sizeof(wasmicc_ir_data_obj));
+        }
+        mod->data_objs = no;
+        mod->data_obj_cap = nc;
+    }
+
+    id = (uint32_t)mod->data_obj_count;
+    obj = &mod->data_objs[mod->data_obj_count++];
+    memset(obj, 0, sizeof(*obj));
+    obj->id = id;
+    obj->name = name;
+    obj->is_static = is_static;
+    obj->is_extern = is_extern;
+    obj->align = align > 0u ? align : 1u;
+    obj->size = (uint32_t)len;
+    if (!is_extern && len > 0u && bytes != NULL) {
+        obj->bytes = (uint8_t *)wasmicc_arena_alloc(mod->arena, len);
+        if (obj->bytes != NULL) {
+            memcpy(obj->bytes, bytes, len);
+        }
+    }
+    return id;
+}
+
 uint32_t wasmicc_ir_add_data(
     wasmicc_ir_module *mod,
     const void *bytes,
@@ -114,39 +177,7 @@ uint32_t wasmicc_ir_add_data(
     uint32_t align
 )
 {
-    uint32_t aligned_off;
-    size_t needed;
-    uint32_t addr;
-
-    if (mod == NULL || mod->arena == NULL) {
-        return 0u;
-    }
-    aligned_off = wasmicc_ir_align_up((uint32_t)mod->data_len, align);
-    needed = (size_t)aligned_off + len;
-
-    if (needed > mod->data_cap) {
-        size_t nc = mod->data_cap == 0u ? 256u : mod->data_cap * 2u;
-        uint8_t *nb;
-        while (nc < needed) {
-            nc *= 2u;
-        }
-        nb = (uint8_t *)wasmicc_arena_calloc(mod->arena, nc, 1u);
-        if (nb == NULL) {
-            return 0u;
-        }
-        if (mod->data_len > 0u) {
-            memcpy(nb, mod->data_bytes, mod->data_len);
-        }
-        mod->data_bytes = nb;
-        mod->data_cap = nc;
-    }
-
-    if (len > 0u && bytes != NULL) {
-        memcpy(mod->data_bytes + aligned_off, bytes, len);
-    }
-    addr = mod->data_base + aligned_off;
-    mod->data_len = needed;
-    return addr;
+    return wasmicc_ir_add_data_obj(mod, NULL, 1, 0, bytes, len, align);
 }
 
 uint32_t wasmicc_ir_func_add_local(wasmicc_ir_func *fn, wasmicc_ir_vtype ty)
@@ -235,6 +266,24 @@ void wasmicc_ir_emit_u32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir
     wasmicc_ir_push_op(mod, fn, op);
 }
 
+void wasmicc_ir_emit_f32(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, float val)
+{
+    wasmicc_ir_op op;
+    memset(&op, 0, sizeof(op));
+    op.kind = kind;
+    op.imm.f32 = val;
+    wasmicc_ir_push_op(mod, fn, op);
+}
+
+void wasmicc_ir_emit_f64(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, double val)
+{
+    wasmicc_ir_op op;
+    memset(&op, 0, sizeof(op));
+    op.kind = kind;
+    op.imm.f64 = val;
+    wasmicc_ir_push_op(mod, fn, op);
+}
+
 void wasmicc_ir_emit_block(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_ir_op_kind kind, wasmicc_ir_vtype bt)
 {
     wasmicc_ir_op op;
@@ -242,4 +291,112 @@ void wasmicc_ir_emit_block(wasmicc_ir_module *mod, wasmicc_ir_func *fn, wasmicc_
     op.kind = kind;
     op.imm.block_type = bt;
     wasmicc_ir_push_op(mod, fn, op);
+}
+
+void wasmicc_ir_emit_br_table(
+    wasmicc_ir_module *mod,
+    wasmicc_ir_func *fn,
+    const uint32_t *targets,
+    uint32_t target_count,
+    uint32_t default_target
+)
+{
+    wasmicc_ir_op op;
+    uint32_t *copy = NULL;
+    if (mod == NULL || mod->arena == NULL) {
+        return;
+    }
+    if (target_count > 0u && targets != NULL) {
+        copy = (uint32_t *)wasmicc_arena_alloc(mod->arena, (size_t)target_count * sizeof(uint32_t));
+        if (copy != NULL) {
+            memcpy(copy, targets, (size_t)target_count * sizeof(uint32_t));
+        }
+    }
+    memset(&op, 0, sizeof(op));
+    op.kind = WASMICC_OP_BR_TABLE;
+    op.imm.br_table.targets = copy;
+    op.imm.br_table.target_count = target_count;
+    op.imm.br_table.default_target = default_target;
+    wasmicc_ir_push_op(mod, fn, op);
+}
+
+void wasmicc_ir_emit_call_indirect(wasmicc_ir_module *mod, wasmicc_ir_func *fn, uint32_t sig_idx)
+{
+    wasmicc_ir_emit_u32(mod, fn, WASMICC_OP_CALL_INDIRECT, sig_idx);
+}
+
+uint32_t wasmicc_ir_add_table_func(wasmicc_ir_module *mod, uint32_t func_idx)
+{
+    size_t i;
+    if (mod == NULL || mod->arena == NULL) {
+        return 0u;
+    }
+    for (i = 0u; i < mod->table_func_count; ++i) {
+        if (mod->table_funcs[i] == func_idx) {
+            return (uint32_t)(i + 1u);
+        }
+    }
+    if (mod->table_func_count == mod->table_func_cap) {
+        size_t nc = mod->table_func_cap == 0u ? 16u : mod->table_func_cap * 2u;
+        uint32_t *nt = (uint32_t *)wasmicc_arena_alloc(mod->arena, nc * sizeof(uint32_t));
+        if (nt == NULL) {
+            return 0u;
+        }
+        if (mod->table_func_count > 0u) {
+            memcpy(nt, mod->table_funcs, mod->table_func_count * sizeof(uint32_t));
+        }
+        mod->table_funcs = nt;
+        mod->table_func_cap = nc;
+    }
+    mod->table_funcs[mod->table_func_count++] = func_idx;
+    return (uint32_t)mod->table_func_count; /* 1-based; slot 0 reserved for NULL */
+}
+
+uint32_t wasmicc_ir_add_indirect_sig(
+    wasmicc_ir_module *mod,
+    const wasmicc_ir_vtype *params,
+    size_t param_count,
+    wasmicc_ir_vtype ret_type
+)
+{
+    size_t i;
+    if (mod == NULL || mod->arena == NULL) {
+        return 0u;
+    }
+    for (i = 0u; i < mod->indirect_sig_count; ++i) {
+        if (mod->indirect_sigs[i].param_count == param_count &&
+            mod->indirect_sigs[i].ret_type == ret_type) {
+            if (param_count == 0u ||
+                memcmp(mod->indirect_sigs[i].params, params, param_count * sizeof(wasmicc_ir_vtype)) == 0) {
+                return (uint32_t)i;
+            }
+        }
+    }
+    if (mod->indirect_sig_count == mod->indirect_sig_cap) {
+        size_t nc = mod->indirect_sig_cap == 0u ? 16u : mod->indirect_sig_cap * 2u;
+        wasmicc_ir_sig *ns = (wasmicc_ir_sig *)wasmicc_arena_alloc(mod->arena, nc * sizeof(wasmicc_ir_sig));
+        if (ns == NULL) {
+            return 0u;
+        }
+        if (mod->indirect_sig_count > 0u) {
+            memcpy(ns, mod->indirect_sigs, mod->indirect_sig_count * sizeof(wasmicc_ir_sig));
+        }
+        mod->indirect_sigs = ns;
+        mod->indirect_sig_cap = nc;
+    }
+    {
+        wasmicc_ir_sig *s = &mod->indirect_sigs[mod->indirect_sig_count];
+        s->param_count = param_count;
+        s->ret_type = ret_type;
+        if (param_count > 0u && params != NULL) {
+            s->params = (wasmicc_ir_vtype *)wasmicc_arena_alloc(
+                mod->arena, param_count * sizeof(wasmicc_ir_vtype));
+            if (s->params != NULL) {
+                memcpy(s->params, params, param_count * sizeof(wasmicc_ir_vtype));
+            }
+        } else {
+            s->params = NULL;
+        }
+    }
+    return (uint32_t)mod->indirect_sig_count++;
 }
