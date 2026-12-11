@@ -21,7 +21,8 @@ typedef enum wasmicc_tok_kind {
 
 enum {
     WASMICC_TOK_BOL = 1u,
-    WASMICC_TOK_SPACE = 2u
+    WASMICC_TOK_SPACE = 2u,
+    WASMICC_TOK_FROM_MACRO = 4u
 };
 
 typedef struct wasmicc_tok {
@@ -29,6 +30,7 @@ typedef struct wasmicc_tok {
     uint16_t subkind;
     uint8_t flags;
     wasmicc_span span;
+    wasmicc_span macro_def_span;
     const char *text;
     uint32_t text_len;
 } wasmicc_tok;

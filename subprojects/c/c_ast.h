@@ -279,6 +279,7 @@ typedef struct wasmicc_c_decl {
     size_t param_count;
     wasmicc_c_stmt *body;
     wasmicc_c_expr *init;
+    int is_noreturn;
 } wasmicc_c_decl;
 
 typedef struct wasmicc_c_tu {

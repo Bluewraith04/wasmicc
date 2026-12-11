@@ -199,7 +199,6 @@ void wasmicc_diag_format_all(
         const wasmicc_diag *diag = &list->items[i];
         size_t len = wasmicc_diag_format_one(src, diag, stack_buf, sizeof(stack_buf));
         size_t written = len < sizeof(stack_buf) ? len : sizeof(stack_buf) - 1u;
-        int is_error = diag->severity != WASMICC_DIAG_NOTE ? 1 : 0;
-        write_fn(user_data, is_error, stack_buf, written);
+        write_fn(user_data, 1, stack_buf, written);
     }
 }

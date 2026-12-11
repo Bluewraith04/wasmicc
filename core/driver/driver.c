@@ -128,6 +128,7 @@ int wasmicc_driver_run(
     int preprocess_only = 0;
     int compile_only = 0;
     int debug_info = 0;
+    uint32_t max_errors = 0u;
     int i;
 
     wasmicc_arena arena;
@@ -230,6 +231,16 @@ int wasmicc_driver_run(
             sysroot = argv[++i];
             continue;
         }
+        if (strncmp(arg, "-ferror-limit=", 14) == 0) {
+            const char *val = arg + 14;
+            uint32_t n = 0u;
+            while (*val >= '0' && *val <= '9') {
+                n = n * 10u + (uint32_t)(*val - '0');
+                val++;
+            }
+            max_errors = (n > 0u) ? n : 1u;
+            continue;
+        }
         if (strncmp(arg, "-W", 2) == 0 || strncmp(arg, "-O", 2) == 0) {
             continue;
         }
@@ -255,7 +266,7 @@ int wasmicc_driver_run(
     loader.read_file = host != NULL ? host->read_file : NULL;
     loader.user_data = host != NULL ? host->user_data : NULL;
     wasmicc_source_init(&src, &arena, &loader);
-    wasmicc_diag_init(&diags, &arena, 0u);
+    wasmicc_diag_init(&diags, &arena, max_errors);
 
     if (sysroot != NULL) {
         if (inc_count < 64u) {

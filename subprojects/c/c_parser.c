@@ -41,7 +41,10 @@ typedef struct wasmicc_c_parser {
     int break_depth;
     int c23_keywords;
     int cur_is_constexpr;
+    int cur_is_noreturn;
     uint32_t cur_explicit_align;
+    size_t last_error_pos;
+    int has_last_error;
 } wasmicc_c_parser;
 
 /* ---------- Token helpers ---------- */
@@ -111,15 +114,88 @@ static void error_at(wasmicc_c_parser *p, wasmicc_span span, const char *msg, co
     if (p->diags != NULL) {
         wasmicc_diag_add(p->diags, WASMICC_DIAG_ERROR, span, msg, fix);
     }
+    p->last_error_pos = p->pos;
+    p->has_last_error = 1;
+}
+
+static void error_at_tok(wasmicc_c_parser *p, const wasmicc_tok *tok, const char *msg, const char *fix)
+{
+    wasmicc_span sp = tok != NULL ? tok->span : peek(p)->span;
+    if (p->diags != NULL) {
+        if (wasmicc_diag_add(p->diags, WASMICC_DIAG_ERROR, sp, msg, fix) &&
+            tok != NULL && (tok->flags & WASMICC_TOK_FROM_MACRO)) {
+            wasmicc_diag_add(
+                p->diags,
+                WASMICC_DIAG_NOTE,
+                tok->macro_def_span,
+                "expanded from macro defined here",
+                NULL
+            );
+        }
+    }
+    p->last_error_pos = p->pos;
+    p->has_last_error = 1;
 }
 
 static int expect_punct(wasmicc_c_parser *p, uint16_t punct, const char *msg, const char *fix)
 {
+    const wasmicc_tok *cur;
     if (match_punct(p, punct)) {
         return 1;
     }
-    error_at(p, peek(p)->span, msg, fix);
+    if (p->has_last_error && p->last_error_pos == p->pos) {
+        return 0;
+    }
+    cur = peek(p);
+    if ((punct == WASMICC_CPUNCT_SEMI || punct == WASMICC_CPUNCT_RPAREN ||
+         punct == WASMICC_CPUNCT_RBRACKET || punct == WASMICC_CPUNCT_RBRACE) &&
+        p->pos > 0u) {
+        const wasmicc_tok *prev = &p->tokens[p->pos - 1u];
+        wasmicc_span sp = prev->span;
+        sp.offset = prev->span.offset + prev->span.length;
+        sp.length = 1u;
+        error_at(p, sp, msg, fix);
+        if ((prev->flags & WASMICC_TOK_FROM_MACRO) && p->diags != NULL) {
+            wasmicc_diag_add(
+                p->diags,
+                WASMICC_DIAG_NOTE,
+                prev->macro_def_span,
+                "expanded from macro defined here",
+                NULL
+            );
+        }
+        return 0;
+    }
+    error_at_tok(p, cur, msg, fix);
     return 0;
+}
+
+static void sync_to_stmt_end(wasmicc_c_parser *p)
+{
+    int brace_depth = 0;
+    while (!at_eof(p)) {
+        if (at_punct(p, WASMICC_CPUNCT_LBRACE)) {
+            brace_depth++;
+            advance(p);
+            continue;
+        }
+        if (at_punct(p, WASMICC_CPUNCT_RBRACE)) {
+            if (brace_depth == 0) {
+                break;
+            }
+            brace_depth--;
+            advance(p);
+            if (brace_depth == 0) {
+                break;
+            }
+            continue;
+        }
+        if (brace_depth == 0 && at_punct(p, WASMICC_CPUNCT_SEMI)) {
+            advance(p);
+            break;
+        }
+        advance(p);
+    }
 }
 
 /* ---------- Scope helpers ---------- */
@@ -373,6 +449,11 @@ static void parse_attributes(wasmicc_c_parser *p, wasmicc_c_attrs *attrs)
                     advance(p);
                     advance(p);
                     break;
+                }
+                if (peek(p)->kind == WASMICC_TOK_IDENT &&
+                    (strcmp(peek(p)->text, "noreturn") == 0 ||
+                     strcmp(peek(p)->text, "_Noreturn") == 0)) {
+                    p->cur_is_noreturn = 1;
                 }
                 advance(p);
             }
@@ -635,13 +716,15 @@ static const wasmicc_c_type *parse_type_specifiers(
             case WASMICC_CKW_C23_CONSTEXPR:
                 p->cur_is_constexpr = 1;
                 advance(p); saw_any = 1; continue;
+            case WASMICC_CKW_NORETURN:
+                p->cur_is_noreturn = 1;
+                advance(p); saw_any = 1; continue;
             case WASMICC_CKW_CONST:
             case WASMICC_CKW_VOLATILE:
             case WASMICC_CKW_RESTRICT:
             case WASMICC_CKW_INLINE:
             case WASMICC_CKW_REGISTER:
             case WASMICC_CKW_AUTO:
-            case WASMICC_CKW_NORETURN:
                 advance(p); saw_any = 1; continue;
             case WASMICC_CKW_ALIGNAS:
             case WASMICC_CKW_C23_ALIGNAS: {
@@ -1513,7 +1596,7 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
             wasmicc_c_sym *sym = lookup_sym(p, t->text);
             advance(p);
             if (sym == NULL) {
-                error_at(p, t->span, "undeclared identifier", NULL);
+                error_at_tok(p, t, "undeclared identifier", NULL);
                 e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
             } else if (sym->kind == WASMICC_CSYM_ENUM_CONST) {
                 e->kind = WASMICC_CEXPR_INT_LIT;
@@ -1526,8 +1609,17 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
             return e;
         }
     }
-    error_at(p, t->span, "expected expression", NULL);
-    advance(p);
+    if (!p->has_last_error || p->last_error_pos != p->pos) {
+        error_at_tok(p, t, "expected expression", NULL);
+    }
+    if (t->kind != WASMICC_TOK_EOF &&
+        !at_punct(p, WASMICC_CPUNCT_SEMI) &&
+        !at_punct(p, WASMICC_CPUNCT_RPAREN) &&
+        !at_punct(p, WASMICC_CPUNCT_RBRACKET) &&
+        !at_punct(p, WASMICC_CPUNCT_RBRACE) &&
+        !at_punct(p, WASMICC_CPUNCT_COMMA)) {
+        advance(p);
+    }
     {
         wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_INT_LIT, t->span);
         e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
@@ -1603,10 +1695,10 @@ static wasmicc_c_expr *parse_postfix(wasmicc_c_parser *p)
                 advance(p);
                 fld = wasmicc_c_type_find_field(rec_ty, mem->text);
                 if (fld == NULL) {
-                    error_at(p, mem->span, "no member with that name in struct or union", NULL);
+                    error_at_tok(p, mem, "no member with that name in struct or union", NULL);
                 }
             } else {
-                error_at(p, mem->span, "expected member name", NULL);
+                error_at_tok(p, mem, "expected member name", NULL);
             }
             me->as.member.base = e;
             me->as.member.field = fld;
@@ -2431,6 +2523,312 @@ static wasmicc_c_stmt *parse_stmt(wasmicc_c_parser *p)
     }
 }
 
+/* ---------- Semantic warnings pass (FR-DIAG-06) ---------- */
+
+typedef struct wasmicc_warn_ctx {
+    wasmicc_diag_list *diags;
+    const wasmicc_c_sym *locals[256];
+    uint8_t state[256]; /* 0 = uninit, 1 = init, 2 = warned */
+    size_t count;
+} wasmicc_warn_ctx;
+
+static int warn_find_local(const wasmicc_warn_ctx *w, const wasmicc_c_sym *sym)
+{
+    size_t i;
+    if (sym == NULL) return -1;
+    for (i = 0u; i < w->count; ++i) {
+        if (w->locals[i] == sym) return (int)i;
+    }
+    return -1;
+}
+
+static void warn_mark_all_init(wasmicc_warn_ctx *w)
+{
+    size_t i;
+    for (i = 0u; i < w->count; ++i) {
+        w->state[i] = 1u;
+    }
+}
+
+static int expr_is_local_storage(const wasmicc_c_expr *e)
+{
+    if (e == NULL) return 0;
+    if (e->kind == WASMICC_CEXPR_IDENT && e->as.ident.sym != NULL) {
+        const wasmicc_c_sym *s = e->as.ident.sym;
+        return (s->kind == WASMICC_CSYM_LOCAL || s->kind == WASMICC_CSYM_PARAM) && !s->is_static;
+    }
+    if (e->kind == WASMICC_CEXPR_MEMBER && !e->as.member.is_arrow) {
+        return expr_is_local_storage(e->as.member.base);
+    }
+    if (e->kind == WASMICC_CEXPR_INDEX) {
+        const wasmicc_c_expr *b = e->as.index_op.base;
+        if (b != NULL && b->kind == WASMICC_CEXPR_IDENT && b->as.ident.sym != NULL &&
+            b->as.ident.sym->type != NULL && b->as.ident.sym->type->kind == WASMICC_CTYPE_ARRAY) {
+            return expr_is_local_storage(b);
+        }
+    }
+    return 0;
+}
+
+static int expr_is_local_addr(const wasmicc_c_expr *e)
+{
+    if (e == NULL) return 0;
+    if (e->kind == WASMICC_CEXPR_UNARY && e->as.unary.op == WASMICC_CUNOP_ADDR) {
+        return expr_is_local_storage(e->as.unary.operand);
+    }
+    if (e->kind == WASMICC_CEXPR_IDENT && e->as.ident.sym != NULL) {
+        const wasmicc_c_sym *s = e->as.ident.sym;
+        if ((s->kind == WASMICC_CSYM_LOCAL || s->kind == WASMICC_CSYM_PARAM) &&
+            !s->is_static && s->type != NULL && s->type->kind == WASMICC_CTYPE_ARRAY) {
+            return 1;
+        }
+    }
+    if (e->kind == WASMICC_CEXPR_CAST) {
+        return expr_is_local_addr(e->as.cast.expr);
+    }
+    return 0;
+}
+
+static void warn_check_expr(wasmicc_warn_ctx *w, const wasmicc_c_expr *e)
+{
+    size_t i;
+    if (e == NULL) return;
+    switch (e->kind) {
+    case WASMICC_CEXPR_IDENT: {
+        int idx = warn_find_local(w, e->as.ident.sym);
+        if (idx >= 0 && w->state[idx] == 0u) {
+            wasmicc_diag_add(
+                w->diags, WASMICC_DIAG_WARNING, e->span,
+                "variable is uninitialized when used here", NULL);
+            w->state[idx] = 2u;
+        }
+        break;
+    }
+    case WASMICC_CEXPR_UNARY:
+        warn_check_expr(w, e->as.unary.operand);
+        break;
+    case WASMICC_CEXPR_BINARY:
+        if (e->as.binary.op == WASMICC_CBIN_ASSIGN) {
+            warn_check_expr(w, e->as.binary.rhs);
+            if (e->as.binary.lhs != NULL && e->as.binary.lhs->kind == WASMICC_CEXPR_IDENT) {
+                int idx = warn_find_local(w, e->as.binary.lhs->as.ident.sym);
+                if (idx >= 0) w->state[idx] = 1u;
+            } else {
+                warn_check_expr(w, e->as.binary.lhs);
+            }
+        } else if (e->as.binary.op == WASMICC_CBIN_LOGAND || e->as.binary.op == WASMICC_CBIN_LOGOR) {
+            uint8_t saved[256];
+            warn_check_expr(w, e->as.binary.lhs);
+            if (w->count > 0u) memcpy(saved, w->state, w->count);
+            warn_check_expr(w, e->as.binary.rhs);
+            for (i = 0u; i < w->count; ++i) {
+                if (saved[i] == 0u && w->state[i] == 1u) w->state[i] = 0u;
+            }
+        } else {
+            warn_check_expr(w, e->as.binary.lhs);
+            warn_check_expr(w, e->as.binary.rhs);
+        }
+        break;
+    case WASMICC_CEXPR_TERNARY: {
+        uint8_t pre[256], after_then[256];
+        warn_check_expr(w, e->as.ternary.cond);
+        if (w->count > 0u) memcpy(pre, w->state, w->count);
+        warn_check_expr(w, e->as.ternary.then_expr);
+        if (w->count > 0u) memcpy(after_then, w->state, w->count);
+        if (w->count > 0u) memcpy(w->state, pre, w->count);
+        warn_check_expr(w, e->as.ternary.else_expr);
+        for (i = 0u; i < w->count; ++i) {
+            if (after_then[i] == 1u && w->state[i] == 1u) w->state[i] = 1u;
+            else if (after_then[i] == 2u || w->state[i] == 2u) w->state[i] = 2u;
+            else w->state[i] = pre[i];
+        }
+        break;
+    }
+    case WASMICC_CEXPR_CAST:
+        warn_check_expr(w, e->as.cast.expr);
+        break;
+    case WASMICC_CEXPR_CALL:
+        warn_check_expr(w, e->as.call.callee);
+        for (i = 0u; i < e->as.call.arg_count; ++i) {
+            warn_check_expr(w, e->as.call.args[i]);
+        }
+        break;
+    case WASMICC_CEXPR_INDEX:
+        warn_check_expr(w, e->as.index_op.base);
+        warn_check_expr(w, e->as.index_op.index);
+        break;
+    case WASMICC_CEXPR_MEMBER:
+        warn_check_expr(w, e->as.member.base);
+        break;
+    case WASMICC_CEXPR_INIT_LIST:
+        for (i = 0u; i < e->as.init_list.item_count; ++i) {
+            warn_check_expr(w, e->as.init_list.items[i].value);
+        }
+        break;
+    case WASMICC_CEXPR_COMPOUND_LIT:
+        warn_check_expr(w, e->as.compound_lit.init);
+        break;
+    default:
+        break;
+    }
+}
+
+static void warn_check_stmt(wasmicc_warn_ctx *w, const wasmicc_c_stmt *s)
+{
+    size_t i;
+    if (s == NULL) return;
+    switch (s->kind) {
+    case WASMICC_CSTMT_EXPR:
+        warn_check_expr(w, s->as.expr_stmt.expr);
+        break;
+    case WASMICC_CSTMT_BLOCK:
+        for (i = 0u; i < s->as.block.count; ++i) {
+            warn_check_stmt(w, s->as.block.stmts[i]);
+        }
+        break;
+    case WASMICC_CSTMT_VAR_DECL: {
+        const wasmicc_c_sym *sym = s->as.var_decl.sym;
+        if (s->as.var_decl.init != NULL) {
+            warn_check_expr(w, s->as.var_decl.init);
+        }
+        if (sym != NULL && sym->kind == WASMICC_CSYM_LOCAL &&
+            !sym->is_static && !sym->is_extern && !sym->addr_taken &&
+            sym->vla_len_expr == NULL && wasmicc_c_type_is_scalar(sym->type) &&
+            w->count < 256u) {
+            w->locals[w->count] = sym;
+            w->state[w->count] = (s->as.var_decl.init != NULL) ? 1u : 0u;
+            w->count++;
+        }
+        break;
+    }
+    case WASMICC_CSTMT_IF: {
+        uint8_t pre[256], after_then[256];
+        warn_check_expr(w, s->as.if_stmt.cond);
+        if (w->count > 0u) memcpy(pre, w->state, w->count);
+        warn_check_stmt(w, s->as.if_stmt.then_branch);
+        if (w->count > 0u) memcpy(after_then, w->state, w->count);
+        if (s->as.if_stmt.else_branch != NULL) {
+            if (w->count > 0u) memcpy(w->state, pre, w->count);
+            warn_check_stmt(w, s->as.if_stmt.else_branch);
+            for (i = 0u; i < w->count; ++i) {
+                if (after_then[i] == 1u && w->state[i] == 1u) w->state[i] = 1u;
+                else if (after_then[i] == 2u || w->state[i] == 2u) w->state[i] = 2u;
+                else w->state[i] = pre[i];
+            }
+        } else {
+            for (i = 0u; i < w->count; ++i) {
+                if (after_then[i] == 2u) w->state[i] = 2u;
+                else w->state[i] = pre[i];
+            }
+        }
+        break;
+    }
+    case WASMICC_CSTMT_WHILE: {
+        uint8_t pre[256];
+        warn_check_expr(w, s->as.while_stmt.cond);
+        if (w->count > 0u) memcpy(pre, w->state, w->count);
+        warn_check_stmt(w, s->as.while_stmt.body);
+        for (i = 0u; i < w->count; ++i) {
+            if (w->state[i] != 2u) w->state[i] = pre[i];
+        }
+        break;
+    }
+    case WASMICC_CSTMT_DO_WHILE:
+        warn_check_stmt(w, s->as.while_stmt.body);
+        warn_check_expr(w, s->as.while_stmt.cond);
+        break;
+    case WASMICC_CSTMT_FOR: {
+        uint8_t pre[256];
+        warn_check_stmt(w, s->as.for_stmt.init);
+        warn_check_expr(w, s->as.for_stmt.cond);
+        if (w->count > 0u) memcpy(pre, w->state, w->count);
+        warn_check_stmt(w, s->as.for_stmt.body);
+        warn_check_expr(w, s->as.for_stmt.step);
+        for (i = 0u; i < w->count; ++i) {
+            if (w->state[i] != 2u) w->state[i] = pre[i];
+        }
+        break;
+    }
+    case WASMICC_CSTMT_SWITCH:
+        warn_check_expr(w, s->as.switch_stmt.expr);
+        warn_mark_all_init(w);
+        warn_check_stmt(w, s->as.switch_stmt.body);
+        break;
+    case WASMICC_CSTMT_CASE:
+        warn_mark_all_init(w);
+        warn_check_stmt(w, s->as.case_stmt.stmt);
+        break;
+    case WASMICC_CSTMT_LABEL:
+        warn_mark_all_init(w);
+        warn_check_stmt(w, s->as.label_stmt.stmt);
+        break;
+    case WASMICC_CSTMT_RETURN:
+        if (s->as.ret_stmt.expr != NULL) {
+            warn_check_expr(w, s->as.ret_stmt.expr);
+            if (expr_is_local_addr(s->as.ret_stmt.expr)) {
+                wasmicc_diag_add(
+                    w->diags, WASMICC_DIAG_WARNING, s->as.ret_stmt.expr->span,
+                    "returning address of local variable", NULL);
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static int stmt_always_returns(const wasmicc_c_stmt *s)
+{
+    size_t i;
+    if (s == NULL) return 0;
+    switch (s->kind) {
+    case WASMICC_CSTMT_RETURN:
+        return 1;
+    case WASMICC_CSTMT_BLOCK:
+        for (i = 0u; i < s->as.block.count; ++i) {
+            if (stmt_always_returns(s->as.block.stmts[i])) return 1;
+        }
+        return 0;
+    case WASMICC_CSTMT_IF:
+        return s->as.if_stmt.else_branch != NULL &&
+               stmt_always_returns(s->as.if_stmt.then_branch) &&
+               stmt_always_returns(s->as.if_stmt.else_branch);
+    case WASMICC_CSTMT_LABEL:
+        return stmt_always_returns(s->as.label_stmt.stmt);
+    case WASMICC_CSTMT_EXPR:
+        return s->as.expr_stmt.expr != NULL &&
+               s->as.expr_stmt.expr->kind == WASMICC_CEXPR_BUILTIN_TRAP;
+    default:
+        return 0;
+    }
+}
+
+static void check_tu_warnings(wasmicc_diag_list *diags, const wasmicc_c_tu *tu)
+{
+    size_t i;
+    if (diags == NULL || tu == NULL) return;
+    for (i = 0u; i < tu->decl_count; ++i) {
+        const wasmicc_c_decl *d = tu->decls[i];
+        if (d != NULL && d->kind == WASMICC_CDECL_FUNC && d->body != NULL) {
+            wasmicc_warn_ctx w;
+            memset(&w, 0, sizeof(w));
+            w.diags = diags;
+            warn_check_stmt(&w, d->body);
+            if (d->sym != NULL && d->sym->type != NULL &&
+                d->sym->type->kind == WASMICC_CTYPE_FUNC &&
+                d->sym->type->ret != NULL &&
+                d->sym->type->ret->kind != WASMICC_CTYPE_VOID &&
+                !d->is_noreturn &&
+                (d->sym->name == NULL || strcmp(d->sym->name, "main") != 0) &&
+                !stmt_always_returns(d->body)) {
+                wasmicc_diag_add(
+                    diags, WASMICC_DIAG_WARNING, d->span,
+                    "non-void function does not return a value in all control paths", NULL);
+            }
+        }
+    }
+}
+
 /* ---------- Top-level declarations ---------- */
 
 int wasmicc_c_parse(
@@ -2502,6 +2900,7 @@ int wasmicc_c_parse(
     while (!at_eof(&p)) {
         wasmicc_c_attrs attrs;
         int is_static = 0, is_extern = 0, is_typedef = 0;
+        int g_is_nr = 0;
         const wasmicc_c_type *base;
         const char *name = NULL;
         wasmicc_span dspan;
@@ -2518,14 +2917,16 @@ int wasmicc_c_parse(
         }
 
         memset(&attrs, 0, sizeof(attrs));
+        p.cur_is_noreturn = 0;
         parse_attributes(&p, &attrs);
         base = parse_type_specifiers(&p, &is_static, &is_extern, &is_typedef);
         {
             int g_is_ce = p.cur_is_constexpr;
             uint32_t g_exp_align = p.cur_explicit_align;
+            g_is_nr = p.cur_is_noreturn;
             if (base == NULL) {
-                error_at(&p, peek(&p)->span, "expected declaration", NULL);
-                advance(&p);
+                error_at_tok(&p, peek(&p), "expected declaration", NULL);
+                sync_to_stmt_end(&p);
                 continue;
             }
             parse_attributes(&p, &attrs);
@@ -2643,6 +3044,7 @@ int wasmicc_c_parse(
                 d->import_name = attrs.import_name;
                 d->params = params;
                 d->param_count = param_count;
+                d->is_noreturn = g_is_nr || p.cur_is_noreturn;
 
                 p.next_local_idx = 0u;
                 p.cur_ret_type = ty->ret;
@@ -2689,6 +3091,7 @@ int wasmicc_c_parse(
                 d->import_name = attrs.import_name;
                 d->params = params;
                 d->param_count = param_count;
+                d->is_noreturn = g_is_nr || p.cur_is_noreturn;
                 if (decl_count == decl_cap) {
                     size_t nc = decl_cap == 0u ? 16u : decl_cap * 2u;
                     wasmicc_c_decl **nd = (wasmicc_c_decl **)wasmicc_arena_alloc(
@@ -2710,5 +3113,9 @@ int wasmicc_c_parse(
     out_tu->arena = arena;
     out_tu->decls = decls;
     out_tu->decl_count = decl_count;
-    return diags == NULL || wasmicc_diag_error_count(diags) == 0u;
+    if (diags != NULL && wasmicc_diag_error_count(diags) > 0u) {
+        return 0;
+    }
+    check_tu_warnings(diags, out_tu);
+    return 1;
 }

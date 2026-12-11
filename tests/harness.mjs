@@ -9,6 +9,7 @@ import { runLibcTests } from "./libc_tests.mjs";
 import { runSelfhostTests } from "./selfhost_tests.mjs";
 import { runStbTests } from "./stb_tests.mjs";
 import { runC11C23Tests } from "./c11_c23_tests.mjs";
+import { runDiagTests } from "./diag_tests.mjs";
 
 const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
@@ -164,9 +165,10 @@ await runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runSelfhostTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runStbTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runC11C23Tests({ WASMICC, OUT_DIR, FEATURES, fail });
+await runDiagTests({ WASMICC, OUT_DIR, fail });
 
 if (failures > 0) {
     console.error(`[harness] FAILED: ${failures} failure(s)`);
     process.exit(1);
 }
-console.log(`[harness] ALL PASSED (${ALL_CORPUS.length} corpus + 6 diag + link/CLI + libc + selfhost + stb + c11/c23 + size/perf checks)`);
+console.log(`[harness] ALL PASSED (${ALL_CORPUS.length} corpus + 6 diag + link/CLI + libc + selfhost + stb + c11/c23 + diag/recovery + size/perf checks)`);

@@ -554,9 +554,13 @@ static int wasmicc_pp_expand_func_macro(
 
         {
             wasmicc_tok t = *bt;
+            if (!(t.flags & WASMICC_TOK_FROM_MACRO)) {
+                t.macro_def_span = t.span;
+                t.flags |= WASMICC_TOK_FROM_MACRO;
+            }
             t.span = call_span;
             if (body_out.count == 0u) {
-                t.flags = call_flags;
+                t.flags = (uint8_t)(call_flags | (t.flags & WASMICC_TOK_FROM_MACRO));
             }
             wasmicc_tok_buf_push(&body_out, &t);
         }
@@ -640,6 +644,7 @@ static int wasmicc_pp_expand_range(
                         }
                     } else {
                         size_t before = out->count;
+                        size_t k;
                         m->is_active = 1;
                         pp->macro_depth++;
                         if (m->body_count > 0u) {
@@ -647,8 +652,15 @@ static int wasmicc_pp_expand_range(
                         }
                         pp->macro_depth--;
                         m->is_active = 0;
+                        for (k = before; k < out->count; ++k) {
+                            if (!(out->items[k].flags & WASMICC_TOK_FROM_MACRO)) {
+                                out->items[k].macro_def_span = out->items[k].span;
+                                out->items[k].flags |= WASMICC_TOK_FROM_MACRO;
+                            }
+                            out->items[k].span = tok->span;
+                        }
                         if (out->count > before) {
-                            out->items[before].flags = tok->flags;
+                            out->items[before].flags = (uint8_t)(tok->flags | (out->items[before].flags & WASMICC_TOK_FROM_MACRO));
                         }
                         i++;
                         continue;
