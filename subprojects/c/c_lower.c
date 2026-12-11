@@ -183,6 +183,13 @@ static void emit_cast(wasmicc_c_lower_ctx *ctx, const wasmicc_c_type *from, cons
     wasmicc_ir_vtype fir = type_to_ir(from);
     wasmicc_ir_vtype tir = type_to_ir(to);
     int is_sig = wasmicc_c_type_is_signed(from);
+
+    if (tir == WASMICC_IR_VOID) {
+        if (fir != WASMICC_IR_VOID) {
+            wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_DROP);
+        }
+        return;
+    }
     int to_sig = wasmicc_c_type_is_signed(to);
     if (fir == tir) {
         if (to != NULL && to->kind == WASMICC_CTYPE_CHAR) {
@@ -1469,10 +1476,12 @@ static void lower_stmt(wasmicc_c_lower_ctx *ctx, const wasmicc_c_stmt *s)
             int64_t val;
             const wasmicc_c_stmt *stmt;
         } sw_item;
-        sw_item items[256];
+        sw_item *items = NULL;
         size_t item_count = 0u;
-        size_t label_indices[128];
+        size_t item_cap = 0u;
+        size_t *label_indices = NULL;
         size_t label_count = 0u;
+        size_t label_cap = 0u;
         int default_label = -1;
         const wasmicc_c_stmt *body = s->as.switch_stmt.body;
         const wasmicc_c_stmt *const *raw_stmts = NULL;
@@ -1489,15 +1498,29 @@ static void lower_stmt(wasmicc_c_lower_ctx *ctx, const wasmicc_c_stmt *s)
             raw_count = 1u;
         }
 
-        for (i = 0u; i < raw_count && item_count < 256u; ++i) {
+        for (i = 0u; i < raw_count; ++i) {
             const wasmicc_c_stmt *cur = raw_stmts[i];
-            while (cur != NULL && cur->kind == WASMICC_CSTMT_CASE && item_count < 256u) {
-                if (label_count < 128u) {
-                    if (cur->as.case_stmt.is_default) {
-                        default_label = (int)label_count;
-                    }
-                    label_indices[label_count++] = item_count;
+            while (cur != NULL && cur->kind == WASMICC_CSTMT_CASE) {
+                if (label_count == label_cap) {
+                    size_t nc = label_cap == 0u ? 32u : label_cap * 2u;
+                    size_t *nl = (size_t *)wasmicc_arena_alloc(ctx->arena, nc * sizeof(size_t));
+                    if (nl == NULL) break;
+                    if (label_count > 0u) memcpy(nl, label_indices, label_count * sizeof(size_t));
+                    label_indices = nl;
+                    label_cap = nc;
                 }
+                if (item_count == item_cap) {
+                    size_t nc = item_cap == 0u ? 64u : item_cap * 2u;
+                    sw_item *ni = (sw_item *)wasmicc_arena_alloc(ctx->arena, nc * sizeof(sw_item));
+                    if (ni == NULL) break;
+                    if (item_count > 0u) memcpy(ni, items, item_count * sizeof(sw_item));
+                    items = ni;
+                    item_cap = nc;
+                }
+                if (cur->as.case_stmt.is_default) {
+                    default_label = (int)label_count;
+                }
+                label_indices[label_count++] = item_count;
                 items[item_count].is_label = 1;
                 items[item_count].is_default = cur->as.case_stmt.is_default;
                 items[item_count].val = cur->as.case_stmt.val;
@@ -1505,7 +1528,15 @@ static void lower_stmt(wasmicc_c_lower_ctx *ctx, const wasmicc_c_stmt *s)
                 item_count++;
                 cur = cur->as.case_stmt.stmt;
             }
-            if (cur != NULL && item_count < 256u) {
+            if (cur != NULL) {
+                if (item_count == item_cap) {
+                    size_t nc = item_cap == 0u ? 64u : item_cap * 2u;
+                    sw_item *ni = (sw_item *)wasmicc_arena_alloc(ctx->arena, nc * sizeof(sw_item));
+                    if (ni == NULL) break;
+                    if (item_count > 0u) memcpy(ni, items, item_count * sizeof(sw_item));
+                    items = ni;
+                    item_cap = nc;
+                }
                 items[item_count].is_label = 0;
                 items[item_count].stmt = cur;
                 item_count++;
@@ -2110,7 +2141,94 @@ static void lower_func_cfg(wasmicc_c_lower_ctx *ctx, const wasmicc_c_stmt *body)
     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END); /* end exit block */
 }
 
+static int eval_global_int(const wasmicc_c_expr *e, int64_t *out)
+{
+    int64_t l = 0, r = 0;
+    if (e == NULL || out == NULL) return 0;
+    switch (e->kind) {
+    case WASMICC_CEXPR_INT_LIT:
+        *out = e->as.int_lit.val;
+        return 1;
+    case WASMICC_CEXPR_SIZEOF_TYPE:
+        *out = e->as.sizeof_op.target_type != NULL ? (int64_t)e->as.sizeof_op.target_type->size : 0;
+        return 1;
+    case WASMICC_CEXPR_SIZEOF_EXPR:
+        *out = (e->as.sizeof_op.expr != NULL && e->as.sizeof_op.expr->type != NULL)
+            ? (int64_t)e->as.sizeof_op.expr->type->size : 0;
+        return 1;
+    case WASMICC_CEXPR_CAST:
+        return eval_global_int(e->as.cast.expr, out);
+    case WASMICC_CEXPR_TERNARY:
+        if (!eval_global_int(e->as.ternary.cond, &l)) return 0;
+        return eval_global_int(l ? e->as.ternary.then_expr : e->as.ternary.else_expr, out);
+    case WASMICC_CEXPR_UNARY:
+        if (!eval_global_int(e->as.unary.operand, &l)) return 0;
+        if (e->as.unary.op == WASMICC_CUNOP_POS) { *out = l; return 1; }
+        if (e->as.unary.op == WASMICC_CUNOP_NEG) { *out = -l; return 1; }
+        if (e->as.unary.op == WASMICC_CUNOP_NOT) { *out = !l; return 1; }
+        if (e->as.unary.op == WASMICC_CUNOP_BITNOT) { *out = ~l; return 1; }
+        return 0;
+    case WASMICC_CEXPR_BINARY:
+        if (!eval_global_int(e->as.binary.lhs, &l) || !eval_global_int(e->as.binary.rhs, &r)) return 0;
+        switch (e->as.binary.op) {
+        case WASMICC_CBIN_ADD: *out = l + r; return 1;
+        case WASMICC_CBIN_SUB: *out = l - r; return 1;
+        case WASMICC_CBIN_MUL: *out = l * r; return 1;
+        case WASMICC_CBIN_DIV: *out = r != 0 ? l / r : 0; return 1;
+        case WASMICC_CBIN_MOD: *out = r != 0 ? l % r : 0; return 1;
+        case WASMICC_CBIN_SHL: *out = l << r; return 1;
+        case WASMICC_CBIN_SHR: *out = l >> r; return 1;
+        case WASMICC_CBIN_LT:  *out = l < r; return 1;
+        case WASMICC_CBIN_LE:  *out = l <= r; return 1;
+        case WASMICC_CBIN_GT:  *out = l > r; return 1;
+        case WASMICC_CBIN_GE:  *out = l >= r; return 1;
+        case WASMICC_CBIN_EQ:  *out = l == r; return 1;
+        case WASMICC_CBIN_NE:  *out = l != r; return 1;
+        case WASMICC_CBIN_BITAND: *out = l & r; return 1;
+        case WASMICC_CBIN_BITXOR: *out = l ^ r; return 1;
+        case WASMICC_CBIN_BITOR:  *out = l | r; return 1;
+        case WASMICC_CBIN_LOGAND: *out = (l != 0 && r != 0); return 1;
+        case WASMICC_CBIN_LOGOR:  *out = (l != 0 || r != 0); return 1;
+        default: return 0;
+        }
+    default:
+        return 0;
+    }
+}
+
+static int eval_global_flt(const wasmicc_c_expr *e, double *out)
+{
+    double l = 0.0, r = 0.0;
+    if (e == NULL || out == NULL) return 0;
+    switch (e->kind) {
+    case WASMICC_CEXPR_FLOAT_LIT:
+        *out = e->as.float_lit.val;
+        return 1;
+    case WASMICC_CEXPR_INT_LIT:
+        *out = (double)e->as.int_lit.val;
+        return 1;
+    case WASMICC_CEXPR_CAST:
+        return eval_global_flt(e->as.cast.expr, out);
+    case WASMICC_CEXPR_UNARY:
+        if (!eval_global_flt(e->as.unary.operand, &l)) return 0;
+        if (e->as.unary.op == WASMICC_CUNOP_POS) { *out = l; return 1; }
+        if (e->as.unary.op == WASMICC_CUNOP_NEG) { *out = -l; return 1; }
+        return 0;
+    case WASMICC_CEXPR_BINARY:
+        if (!eval_global_flt(e->as.binary.lhs, &l) || !eval_global_flt(e->as.binary.rhs, &r)) return 0;
+        if (e->as.binary.op == WASMICC_CBIN_ADD) { *out = l + r; return 1; }
+        if (e->as.binary.op == WASMICC_CBIN_SUB) { *out = l - r; return 1; }
+        if (e->as.binary.op == WASMICC_CBIN_MUL) { *out = l * r; return 1; }
+        if (e->as.binary.op == WASMICC_CBIN_DIV) { *out = r != 0.0 ? l / r : 0.0; return 1; }
+        return 0;
+    default:
+        return 0;
+    }
+}
+
 static void write_global_scalar(
+    wasmicc_c_lower_ctx *ctx,
+    uint32_t data_id,
     uint8_t *buf,
     uint32_t buf_sz,
     uint32_t offset,
@@ -2127,24 +2245,69 @@ static void write_global_scalar(
     if (val == NULL || buf == NULL) {
         return;
     }
-    if (val->kind == WASMICC_CEXPR_INT_LIT) {
-        iv = val->as.int_lit.val;
-        have_int = 1;
-    } else if (val->kind == WASMICC_CEXPR_FLOAT_LIT) {
-        fv = val->as.float_lit.val;
-        have_flt = 1;
-    } else if (val->kind == WASMICC_CEXPR_UNARY && val->as.unary.operand != NULL) {
-        if (val->as.unary.operand->kind == WASMICC_CEXPR_INT_LIT) {
-            iv = val->as.unary.operand->as.int_lit.val;
-            if (val->as.unary.op == WASMICC_CUNOP_NEG) iv = -iv;
-            else if (val->as.unary.op == WASMICC_CUNOP_BITNOT) iv = ~iv;
-            else if (val->as.unary.op == WASMICC_CUNOP_NOT) iv = !iv;
-            have_int = 1;
-        } else if (val->as.unary.operand->kind == WASMICC_CEXPR_FLOAT_LIT) {
-            fv = val->as.unary.operand->as.float_lit.val;
-            if (val->as.unary.op == WASMICC_CUNOP_NEG) fv = -fv;
-            have_flt = 1;
+    while (val->kind == WASMICC_CEXPR_CAST && val->as.cast.expr != NULL) {
+        val = val->as.cast.expr;
+    }
+
+    if (val->kind == WASMICC_CEXPR_STR_LIT) {
+        if (ty != NULL && ty->kind == WASMICC_CTYPE_ARRAY) {
+            uint32_t csz = (uint32_t)(val->as.str_lit.len + 1u);
+            if (offset < buf_sz) {
+                if (offset + csz > buf_sz) csz = buf_sz - offset;
+                memcpy(buf + offset, val->as.str_lit.bytes, csz);
+            }
+        } else if (ctx != NULL) {
+            uint32_t str_id = wasmicc_ir_add_data(
+                ctx->mod, val->as.str_lit.bytes, val->as.str_lit.len + 1u, 1u);
+            wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_DATA, str_id, 0u);
         }
+        return;
+    }
+
+    if (val->kind == WASMICC_CEXPR_IDENT && val->as.ident.sym != NULL && ctx != NULL) {
+        wasmicc_c_sym_map *m = find_sym_map(ctx, val->as.ident.sym);
+        if (m != NULL) {
+            if (val->as.ident.sym->kind == WASMICC_CSYM_FUNC) {
+                wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_FUNC, m->id, 0u);
+                return;
+            }
+            if (val->as.ident.sym->kind == WASMICC_CSYM_GLOBAL &&
+                val->as.ident.sym->type != NULL &&
+                val->as.ident.sym->type->kind == WASMICC_CTYPE_ARRAY) {
+                wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_DATA, m->id, 0u);
+                return;
+            }
+        }
+    }
+
+    if (val->kind == WASMICC_CEXPR_UNARY && val->as.unary.op == WASMICC_CUNOP_ADDR &&
+        val->as.unary.operand != NULL && ctx != NULL) {
+        const wasmicc_c_expr *opnd = val->as.unary.operand;
+        uint32_t addend = 0u;
+        while (opnd->kind == WASMICC_CEXPR_MEMBER && !opnd->as.member.is_arrow &&
+               opnd->as.member.field != NULL) {
+            addend += opnd->as.member.field->offset;
+            opnd = opnd->as.member.base;
+        }
+        if (opnd->kind == WASMICC_CEXPR_IDENT && opnd->as.ident.sym != NULL) {
+            wasmicc_c_sym_map *m = find_sym_map(ctx, opnd->as.ident.sym);
+            if (m != NULL) {
+                if (opnd->as.ident.sym->kind == WASMICC_CSYM_FUNC) {
+                    wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_FUNC, m->id, 0u);
+                    return;
+                }
+                if (opnd->as.ident.sym->kind == WASMICC_CSYM_GLOBAL) {
+                    wasmicc_ir_data_add_reloc(ctx->mod, data_id, offset, WASMICC_RELOC_DATA, m->id, addend);
+                    return;
+                }
+            }
+        }
+    }
+
+    if (eval_global_int(val, &iv)) {
+        have_int = 1;
+    } else if (eval_global_flt(val, &fv)) {
+        have_flt = 1;
     }
 
     if (field != NULL && field->is_bitfield && have_int) {
@@ -2156,15 +2319,6 @@ static void write_global_scalar(
             memcpy(&cur, buf + offset, usz <= 8u ? usz : 8u);
             cur = (cur & ~fmask) | (((uint64_t)iv & vmask) << field->bit_offset);
             memcpy(buf + offset, &cur, usz <= 8u ? usz : 8u);
-        }
-        return;
-    }
-
-    if (val->kind == WASMICC_CEXPR_STR_LIT && ty != NULL && ty->kind == WASMICC_CTYPE_ARRAY) {
-        uint32_t csz = (uint32_t)(val->as.str_lit.len + 1u);
-        if (offset < buf_sz) {
-            if (offset + csz > buf_sz) csz = buf_sz - offset;
-            memcpy(buf + offset, val->as.str_lit.bytes, csz);
         }
         return;
     }
@@ -2202,7 +2356,7 @@ int wasmicc_c_lower(
     ctx.mod = out_mod;
     wasmicc_ir_module_init(out_mod, arena);
 
-    /* Pass 1: register globals and functions/imports. */
+    /* Pass 1A: register globals and functions/imports. */
     for (i = 0u; i < tu->decl_count; ++i) {
         const wasmicc_c_decl *d = tu->decls[i];
         if (d->kind == WASMICC_CDECL_GLOBAL_VAR && d->sym != NULL) {
@@ -2217,17 +2371,6 @@ int wasmicc_c_lower(
             }
             is_ext = d->sym->is_extern && d->init == NULL;
             buf = is_ext ? NULL : (uint8_t *)wasmicc_arena_calloc(arena, sz, 1u);
-            if (buf != NULL && d->init != NULL) {
-                if (d->init->kind == WASMICC_CEXPR_INIT_LIST) {
-                    size_t k;
-                    for (k = 0u; k < d->init->as.init_list.item_count; ++k) {
-                        const wasmicc_c_init_item *it = &d->init->as.init_list.items[k];
-                        write_global_scalar(buf, sz, it->offset, it->field, it->target_type, it->value);
-                    }
-                } else {
-                    write_global_scalar(buf, sz, 0u, NULL, d->sym->type, d->init);
-                }
-            }
             addr = wasmicc_ir_add_data_obj(
                 out_mod, d->sym->name, d->sym->is_static, is_ext, buf, sz, al);
             add_sym_map(&ctx, d->sym, addr, 0);
@@ -2292,6 +2435,31 @@ int wasmicc_c_lower(
             }
             if (fn != NULL) {
                 add_sym_map(&ctx, d->sym, fn->index, 0);
+            }
+        }
+    }
+
+    /* Pass 1B: populate global initializers and relocations (after all syms are registered). */
+    for (i = 0u; i < tu->decl_count; ++i) {
+        const wasmicc_c_decl *d = tu->decls[i];
+        if (d->kind == WASMICC_CDECL_GLOBAL_VAR && d->sym != NULL && d->init != NULL) {
+            wasmicc_c_sym_map *gmap = find_sym_map(&ctx, d->sym);
+            wasmicc_ir_data_obj *obj;
+            if (gmap == NULL || gmap->id >= out_mod->data_obj_count) continue;
+            obj = &out_mod->data_objs[gmap->id];
+            if (obj->is_extern || obj->bytes == NULL) continue;
+            if (d->init->kind == WASMICC_CEXPR_INIT_LIST) {
+                size_t k;
+                for (k = 0u; k < d->init->as.init_list.item_count; ++k) {
+                    const wasmicc_c_init_item *it = &d->init->as.init_list.items[k];
+                    write_global_scalar(
+                        &ctx, obj->id, obj->bytes, obj->size,
+                        it->offset, it->field, it->target_type, it->value);
+                }
+            } else {
+                write_global_scalar(
+                    &ctx, obj->id, obj->bytes, obj->size,
+                    0u, NULL, d->sym->type, d->init);
             }
         }
     }

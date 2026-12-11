@@ -180,6 +180,38 @@ uint32_t wasmicc_ir_add_data(
     return wasmicc_ir_add_data_obj(mod, NULL, 1, 0, bytes, len, align);
 }
 
+void wasmicc_ir_data_add_reloc(
+    wasmicc_ir_module *mod,
+    uint32_t data_id,
+    uint32_t offset,
+    wasmicc_ir_reloc_kind kind,
+    uint32_t target_id,
+    uint32_t addend
+)
+{
+    wasmicc_ir_data_obj *obj;
+    if (mod == NULL || mod->arena == NULL || data_id >= mod->data_obj_count) {
+        return;
+    }
+    obj = &mod->data_objs[data_id];
+    if (obj->reloc_count == obj->reloc_cap) {
+        size_t nc = obj->reloc_cap == 0u ? 8u : obj->reloc_cap * 2u;
+        wasmicc_ir_reloc *nr = (wasmicc_ir_reloc *)wasmicc_arena_alloc(
+            mod->arena, nc * sizeof(wasmicc_ir_reloc));
+        if (nr == NULL) return;
+        if (obj->reloc_count > 0u) {
+            memcpy(nr, obj->relocs, obj->reloc_count * sizeof(wasmicc_ir_reloc));
+        }
+        obj->relocs = nr;
+        obj->reloc_cap = nc;
+    }
+    obj->relocs[obj->reloc_count].offset = offset;
+    obj->relocs[obj->reloc_count].kind = kind;
+    obj->relocs[obj->reloc_count].target_id = target_id;
+    obj->relocs[obj->reloc_count].addend = addend;
+    obj->reloc_count++;
+}
+
 uint32_t wasmicc_ir_func_add_local(wasmicc_ir_func *fn, wasmicc_ir_vtype ty)
 {
     /* Caller passes arena via module during emit; use a static-free growth?

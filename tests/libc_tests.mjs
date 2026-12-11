@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 
 export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
@@ -38,7 +39,7 @@ export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
         const r2 = spawnSync(
             "zig",
             [
-                "cc", "--target=wasm32-freestanding", "-std=c99",
+                "cc", "--target=wasm32-freestanding", "-std=c99", "-fno-sanitize=undefined",
                 "-Wall", "-Wextra", "-Wno-unused-parameter",
                 "-c", "-I", libcInc, "-I", envInc, src, "-o", zigObjPath
             ],
@@ -218,5 +219,19 @@ export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
     const rSj = spawnSync(WASMICC, ["-I", libcInc, sjC, "-o", path.join(outDir, "test_setjmp.wasm")], { encoding: "utf8" });
     if (rSj.status === 0 || !rSj.stderr.includes("__wasmicc_setjmp_unsupported")) {
         fail(`libc setjmp.h did not fail at link time: status=${rSj.status}, stderr=${rSj.stderr}`);
+    }
+
+    // 11. D-04 / LIB-NFR-SIZE-01: libc pack size <= 80 KB gzipped
+    let libcRawParts = [];
+    for (const h of fs.readdirSync(libcInc)) {
+        libcRawParts.push(fs.readFileSync(path.join(libcInc, h)));
+    }
+    for (const o of objs.slice(0, 7)) {
+        libcRawParts.push(fs.readFileSync(o));
+    }
+    const libcGz = zlib.gzipSync(Buffer.concat(libcRawParts)).length;
+    console.log(`[libc] pack gzipped size: ${(libcGz / 1024).toFixed(2)} KB (D-04 limit <= 80 KB)`);
+    if (libcGz > 80 * 1024) {
+        fail(`libc pack size ${libcGz} exceeds 80 KB gzipped`);
     }
 }

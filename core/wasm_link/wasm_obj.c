@@ -180,6 +180,7 @@ int wasmicc_obj_write(
     obuf_u32(&b, (uint32_t)mod->data_obj_count);
     for (i = 0u; i < mod->data_obj_count; ++i) {
         const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
+        size_t rk;
         obuf_str(&b, obj->name);
         obuf_u8(&b, (uint8_t)(obj->is_static ? 1u : 0u));
         obuf_u8(&b, (uint8_t)(obj->is_extern ? 1u : 0u));
@@ -188,6 +189,13 @@ int wasmicc_obj_write(
         obuf_u8(&b, (uint8_t)(obj->bytes != NULL ? 1u : 0u));
         if (obj->bytes != NULL && obj->size > 0u) {
             obuf_bytes(&b, obj->bytes, obj->size);
+        }
+        obuf_u32(&b, (uint32_t)obj->reloc_count);
+        for (rk = 0u; rk < obj->reloc_count; ++rk) {
+            obuf_u32(&b, obj->relocs[rk].offset);
+            obuf_u8(&b, (uint8_t)obj->relocs[rk].kind);
+            obuf_u32(&b, obj->relocs[rk].target_id);
+            obuf_u32(&b, obj->relocs[rk].addend);
         }
     }
 
@@ -312,6 +320,8 @@ int wasmicc_obj_read(
         uint32_t size = rdr_u32(&r);
         int has_bytes = rdr_u8(&r) != 0u;
         const uint8_t *bptr = NULL;
+        uint32_t did;
+        uint32_t rcnt, rk;
         if (has_bytes && size > 0u) {
             if (r.pos + size > r.len) {
                 r.err = 1;
@@ -320,7 +330,15 @@ int wasmicc_obj_read(
             bptr = r.data + r.pos;
             r.pos += size;
         }
-        wasmicc_ir_add_data_obj(out_mod, name, is_static, is_extern, bptr, size, align);
+        did = wasmicc_ir_add_data_obj(out_mod, name, is_static, is_extern, bptr, size, align);
+        rcnt = rdr_u32(&r);
+        for (rk = 0u; rk < rcnt && !r.err; ++rk) {
+            uint32_t off = rdr_u32(&r);
+            wasmicc_ir_reloc_kind kind = (wasmicc_ir_reloc_kind)rdr_u8(&r);
+            uint32_t tid = rdr_u32(&r);
+            uint32_t add = rdr_u32(&r);
+            wasmicc_ir_data_add_reloc(out_mod, did, off, kind, tid, add);
+        }
     }
 
     /* Functions */

@@ -626,6 +626,55 @@ int wasmicc_wasm_emit(
             }
         }
     }
+    for (i = 0u; i < mod->data_obj_count; ++i) {
+        const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
+        size_t rk;
+        if (obj->is_extern) continue;
+        for (rk = 0u; rk < obj->reloc_count; ++rk) {
+            if (obj->relocs[rk].kind == WASMICC_RELOC_FUNC) {
+                uint32_t fid = obj->relocs[rk].target_id;
+                if (fid < mod->func_count && func_table_slot[fid] == 0u) {
+                    if (table_func_count == table_func_cap) {
+                        size_t nc = table_func_cap * 2u;
+                        uint32_t *nt = (uint32_t *)wasmicc_arena_alloc(arena, nc * sizeof(uint32_t));
+                        if (nt != NULL) {
+                            memcpy(nt, table_funcs, table_func_count * sizeof(uint32_t));
+                            table_funcs = nt;
+                            table_func_cap = nc;
+                        }
+                    }
+                    if (table_func_count < table_func_cap) {
+                        table_funcs[table_func_count] = fid;
+                        func_table_slot[fid] = (uint32_t)(table_func_count + 1u);
+                        table_func_count++;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Apply linear data relocations now that both data_obj_addr and func_table_slot are known. */
+    if (flat_data != NULL && mod->data_obj_count > 0u) {
+        for (i = 0u; i < mod->data_obj_count; ++i) {
+            const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
+            size_t rk;
+            if (obj->is_extern) continue;
+            for (rk = 0u; rk < obj->reloc_count; ++rk) {
+                const wasmicc_ir_reloc *rel = &obj->relocs[rk];
+                uint32_t val = 0u;
+                uint32_t pos;
+                if (rel->kind == WASMICC_RELOC_FUNC) {
+                    val = func_table_slot[rel->target_id];
+                } else if (data_obj_addr != NULL && rel->target_id < mod->data_obj_count) {
+                    val = data_obj_addr[rel->target_id] + rel->addend;
+                }
+                pos = (data_obj_addr[i] - mod->data_base) + rel->offset;
+                if (pos + 4u <= flat_data_len) {
+                    memcpy(flat_data + pos, &val, 4u);
+                }
+            }
+        }
+    }
 
     buf_init(&out, arena, 1024u);
     /* Magic + Version 1 */

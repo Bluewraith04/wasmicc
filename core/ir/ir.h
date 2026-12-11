@@ -189,6 +189,18 @@ typedef struct wasmicc_ir_op {
     } imm;
 } wasmicc_ir_op;
 
+typedef enum wasmicc_ir_reloc_kind {
+    WASMICC_RELOC_DATA = 0,
+    WASMICC_RELOC_FUNC
+} wasmicc_ir_reloc_kind;
+
+typedef struct wasmicc_ir_reloc {
+    uint32_t offset;
+    wasmicc_ir_reloc_kind kind;
+    uint32_t target_id;
+    uint32_t addend;
+} wasmicc_ir_reloc;
+
 typedef struct wasmicc_ir_data_obj {
     uint32_t id;
     const char *name;
@@ -197,6 +209,9 @@ typedef struct wasmicc_ir_data_obj {
     uint32_t align;
     uint32_t size;
     uint8_t *bytes;
+    wasmicc_ir_reloc *relocs;
+    size_t reloc_count;
+    size_t reloc_cap;
 } wasmicc_ir_data_obj;
 
 typedef struct wasmicc_ir_func {
@@ -285,6 +300,15 @@ uint32_t wasmicc_ir_add_data_obj(
     const void *bytes,
     size_t len,
     uint32_t align
+);
+
+void wasmicc_ir_data_add_reloc(
+    wasmicc_ir_module *mod,
+    uint32_t data_id,
+    uint32_t offset,
+    wasmicc_ir_reloc_kind kind,
+    uint32_t target_id,
+    uint32_t addend
 );
 
 uint32_t wasmicc_ir_add_data(
