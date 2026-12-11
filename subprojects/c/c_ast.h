@@ -1,0 +1,217 @@
+#ifndef WASMICC_C_AST_H
+#define WASMICC_C_AST_H
+
+#include "c_type.h"
+#include "source/arena.h"
+#include "source/source.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct wasmicc_c_expr wasmicc_c_expr;
+typedef struct wasmicc_c_stmt wasmicc_c_stmt;
+
+typedef enum wasmicc_c_sym_kind {
+    WASMICC_CSYM_LOCAL = 0,
+    WASMICC_CSYM_PARAM,
+    WASMICC_CSYM_GLOBAL,
+    WASMICC_CSYM_FUNC,
+    WASMICC_CSYM_TYPEDEF
+} wasmicc_c_sym_kind;
+
+typedef struct wasmicc_c_sym {
+    const char *name;
+    const wasmicc_c_type *type;
+    wasmicc_c_sym_kind kind;
+    int is_static;
+    int is_extern;
+    int addr_taken;
+    uint32_t local_index;
+    wasmicc_span span;
+} wasmicc_c_sym;
+
+typedef enum wasmicc_c_expr_kind {
+    WASMICC_CEXPR_INT_LIT = 0,
+    WASMICC_CEXPR_STR_LIT,
+    WASMICC_CEXPR_IDENT,
+    WASMICC_CEXPR_UNARY,
+    WASMICC_CEXPR_BINARY,
+    WASMICC_CEXPR_TERNARY,
+    WASMICC_CEXPR_CAST,
+    WASMICC_CEXPR_SIZEOF_TYPE,
+    WASMICC_CEXPR_SIZEOF_EXPR,
+    WASMICC_CEXPR_CALL,
+    WASMICC_CEXPR_INDEX,
+    WASMICC_CEXPR_MEMBER
+} wasmicc_c_expr_kind;
+
+typedef enum wasmicc_c_unop {
+    WASMICC_CUNOP_POS = 0,
+    WASMICC_CUNOP_NEG,
+    WASMICC_CUNOP_NOT,
+    WASMICC_CUNOP_BITNOT,
+    WASMICC_CUNOP_ADDR,
+    WASMICC_CUNOP_DEREF,
+    WASMICC_CUNOP_PRE_INC,
+    WASMICC_CUNOP_PRE_DEC,
+    WASMICC_CUNOP_POST_INC,
+    WASMICC_CUNOP_POST_DEC
+} wasmicc_c_unop;
+
+typedef enum wasmicc_c_binop {
+    WASMICC_CBIN_ADD = 0,
+    WASMICC_CBIN_SUB,
+    WASMICC_CBIN_MUL,
+    WASMICC_CBIN_DIV,
+    WASMICC_CBIN_MOD,
+    WASMICC_CBIN_SHL,
+    WASMICC_CBIN_SHR,
+    WASMICC_CBIN_LT,
+    WASMICC_CBIN_LE,
+    WASMICC_CBIN_GT,
+    WASMICC_CBIN_GE,
+    WASMICC_CBIN_EQ,
+    WASMICC_CBIN_NE,
+    WASMICC_CBIN_BITAND,
+    WASMICC_CBIN_BITXOR,
+    WASMICC_CBIN_BITOR,
+    WASMICC_CBIN_LOGAND,
+    WASMICC_CBIN_LOGOR,
+    WASMICC_CBIN_ASSIGN,
+    WASMICC_CBIN_ADD_ASSIGN,
+    WASMICC_CBIN_SUB_ASSIGN,
+    WASMICC_CBIN_MUL_ASSIGN,
+    WASMICC_CBIN_DIV_ASSIGN,
+    WASMICC_CBIN_MOD_ASSIGN,
+    WASMICC_CBIN_COMMA
+} wasmicc_c_binop;
+
+struct wasmicc_c_expr {
+    wasmicc_c_expr_kind kind;
+    const wasmicc_c_type *type;
+    wasmicc_span span;
+    union {
+        struct {
+            int64_t val;
+        } int_lit;
+        struct {
+            const char *bytes;
+            size_t len;
+        } str_lit;
+        struct {
+            wasmicc_c_sym *sym;
+        } ident;
+        struct {
+            wasmicc_c_unop op;
+            wasmicc_c_expr *operand;
+        } unary;
+        struct {
+            wasmicc_c_binop op;
+            wasmicc_c_expr *lhs;
+            wasmicc_c_expr *rhs;
+        } binary;
+        struct {
+            wasmicc_c_expr *cond;
+            wasmicc_c_expr *then_expr;
+            wasmicc_c_expr *else_expr;
+        } ternary;
+        struct {
+            const wasmicc_c_type *target_type;
+            wasmicc_c_expr *expr;
+        } cast;
+        struct {
+            const wasmicc_c_type *target_type;
+            wasmicc_c_expr *expr;
+        } sizeof_op;
+        struct {
+            wasmicc_c_expr *callee;
+            wasmicc_c_expr **args;
+            size_t arg_count;
+        } call;
+        struct {
+            wasmicc_c_expr *base;
+            wasmicc_c_expr *index;
+        } index_op;
+        struct {
+            wasmicc_c_expr *base;
+            const wasmicc_c_field *field;
+            int is_arrow;
+        } member;
+    } as;
+};
+
+typedef enum wasmicc_c_stmt_kind {
+    WASMICC_CSTMT_EMPTY = 0,
+    WASMICC_CSTMT_EXPR,
+    WASMICC_CSTMT_BLOCK,
+    WASMICC_CSTMT_VAR_DECL,
+    WASMICC_CSTMT_IF,
+    WASMICC_CSTMT_WHILE,
+    WASMICC_CSTMT_DO_WHILE,
+    WASMICC_CSTMT_FOR,
+    WASMICC_CSTMT_BREAK,
+    WASMICC_CSTMT_CONTINUE,
+    WASMICC_CSTMT_RETURN
+} wasmicc_c_stmt_kind;
+
+struct wasmicc_c_stmt {
+    wasmicc_c_stmt_kind kind;
+    wasmicc_span span;
+    union {
+        struct {
+            wasmicc_c_expr *expr;
+        } expr_stmt;
+        struct {
+            wasmicc_c_stmt **stmts;
+            size_t count;
+        } block;
+        struct {
+            wasmicc_c_sym *sym;
+            wasmicc_c_expr *init;
+        } var_decl;
+        struct {
+            wasmicc_c_expr *cond;
+            wasmicc_c_stmt *then_branch;
+            wasmicc_c_stmt *else_branch;
+        } if_stmt;
+        struct {
+            wasmicc_c_expr *cond;
+            wasmicc_c_stmt *body;
+        } while_stmt;
+        struct {
+            wasmicc_c_stmt *init;
+            wasmicc_c_expr *cond;
+            wasmicc_c_expr *step;
+            wasmicc_c_stmt *body;
+        } for_stmt;
+        struct {
+            wasmicc_c_expr *expr;
+        } ret_stmt;
+    } as;
+};
+
+typedef enum wasmicc_c_decl_kind {
+    WASMICC_CDECL_FUNC = 0,
+    WASMICC_CDECL_GLOBAL_VAR
+} wasmicc_c_decl_kind;
+
+typedef struct wasmicc_c_decl {
+    wasmicc_c_decl_kind kind;
+    wasmicc_c_sym *sym;
+    wasmicc_span span;
+    const char *export_name;
+    const char *import_module;
+    const char *import_name;
+    wasmicc_c_sym **params;
+    size_t param_count;
+    wasmicc_c_stmt *body;
+    wasmicc_c_expr *init;
+} wasmicc_c_decl;
+
+typedef struct wasmicc_c_tu {
+    wasmicc_arena *arena;
+    wasmicc_c_decl **decls;
+    size_t decl_count;
+} wasmicc_c_tu;
+
+#endif /* WASMICC_C_AST_H */
