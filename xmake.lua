@@ -16,7 +16,7 @@ option_end()
 target("wasmicc_core")
     set_kind("static")
     add_includedirs("core", {public = true})
-    add_files("core/source/*.c", "core/pp/*.c", "core/ir/*.c", "core/wasm_emit/*.c", "core/driver/*.c")
+    add_files("core/source/*.c", "core/pp/*.c", "core/ir/*.c", "core/wasm_emit/*.c", "core/wasm_link/*.c", "core/driver/*.c")
     if has_config("WASMICC_WITH_CPP") then
         add_defines("WASMICC_WITH_CPP=1")
     else

@@ -1,6 +1,7 @@
 #ifndef WASMICC_DRIVER_H
 #define WASMICC_DRIVER_H
 
+#include "ir/ir.h"
 #include "source/arena.h"
 #include "source/diag.h"
 #include "source/source.h"
@@ -34,6 +35,10 @@ typedef struct wasmicc_compile_req {
     size_t include_dir_count;
     const wasmicc_define_arg *defines;
     size_t define_count;
+    const char *const *undefines;
+    size_t undefine_count;
+    const char *std_name;
+    int debug_info;
     int preprocess_only;
     wasmicc_write_fn write_fn;
     void *write_user_data;
@@ -44,6 +49,7 @@ typedef struct wasmicc_frontend {
     const char *const *extensions;
     size_t extension_count;
     int (*compile)(const wasmicc_compile_req *req, uint8_t **out_bytes, size_t *out_len);
+    int (*compile_to_ir)(const wasmicc_compile_req *req, wasmicc_ir_module *out_mod);
 } wasmicc_frontend;
 
 int wasmicc_driver_run(
