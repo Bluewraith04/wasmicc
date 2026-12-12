@@ -424,7 +424,17 @@ int wasmicc_link(
     for (m = 0u; m < input_count; ++m) {
         const wasmicc_ir_module *mod = inputs[m].mod;
         if (mod == NULL) continue;
-        if (mod->debug_info) out_mod->debug_info = 1;
+        if (mod->debug_info) {
+            out_mod->debug_info = 1;
+            for (i = 0u; i < mod->debug_ext_count; ++i) {
+                wasmicc_ir_add_debug_ext(
+                    out_mod,
+                    mod->debug_ext[i].kind,
+                    mod->debug_ext[i].name,
+                    mod->debug_ext[i].detail
+                );
+            }
+        }
         for (i = 0u; i < mod->data_obj_count; ++i) {
             const wasmicc_ir_data_obj *obj = &mod->data_objs[i];
             if (!obj->is_extern && data_reach[m][i]) {

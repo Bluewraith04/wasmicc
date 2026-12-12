@@ -25,9 +25,35 @@ export async function runCppTests({ WASMICC, WASMICCPP, OUT_DIR, FEATURES, fail 
         }
     }
 
-    // 3. CP 5.2 corpus: cpp_01 .. cpp_08
-    const cp52 = CPP_CORPUS.slice(0, 8);
-    for (const tc of cp52) {
+    // 3. CP 5.2 + CP 5.3 corpus: cpp_01 .. cpp_10 + extra CP 5.3 checks
+    const cp53Extra = [
+        {
+            name: "cpp_53_partial_spec_ref_lambda",
+            entry: "run",
+            expected: 42,
+            code: `
+template <typename T>
+struct Wrap {
+    T v;
+    int kind() const { return 1; }
+};
+template <typename T>
+struct Wrap<T*> {
+    T *p;
+    int kind() const { return 2; }
+};
+extern "C" int run() {
+    int x = 10;
+    Wrap<int*> wp{&x};
+    auto inc = [&](int d) { x += d; };
+    inc(30);
+    return x + wp.kind();
+}
+`,
+        },
+    ];
+    const cpTests = CPP_CORPUS.slice(0, 10).concat(cp53Extra);
+    for (const tc of cpTests) {
         const cPath = path.join(outDir, `${tc.name}.cpp`);
         const wPath = path.join(outDir, `${tc.name}.wasm`);
         const zPath = path.join(outDir, `${tc.name}_zig.wasm`);
@@ -75,6 +101,26 @@ export async function runCppTests({ WASMICC, WASMICCPP, OUT_DIR, FEATURES, fail 
         const gotZ = iz.exports[tc.entry]();
         if (gotW !== gotZ) {
             fail(`cpp ${tc.name} parity mismatch: wasmicc++=${gotW} zig++=${gotZ}`);
+        }
+    }
+
+    // 4. CP 5.3 C++ debug records (-g): wasmicc.debug must contain class/vtable/this records
+    const dbgSrc = path.join(outDir, "cpp_dbg.cpp");
+    const dbgWasm = path.join(outDir, "cpp_dbg.wasm");
+    fs.writeFileSync(dbgSrc, CPP_CORPUS[6].code, "utf8");
+    const rDbg = spawnSync(WASMICCPP, ["-g", dbgSrc, "-o", dbgWasm], { encoding: "utf8" });
+    if (rDbg.status !== 0) {
+        fail(`cpp -g compile failed:\n${rDbg.stderr}`);
+    } else {
+        const mod = await WebAssembly.compile(fs.readFileSync(dbgWasm));
+        const secs = WebAssembly.Module.customSections(mod, "wasmicc.debug");
+        if (secs.length === 0) {
+            fail("cpp -g missing wasmicc.debug section");
+        } else {
+            const txt = Buffer.from(secs[0]).toString("latin1");
+            if (!txt.includes("Rect") || !txt.includes("fields=") || !txt.includes("slot0:")) {
+                fail("cpp -g wasmicc.debug missing class/vtable/this records");
+            }
         }
     }
 }

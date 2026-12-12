@@ -273,6 +273,14 @@ typedef struct wasmicc_ir_module {
     size_t indirect_sig_count;
     size_t indirect_sig_cap;
 
+    struct {
+        uint8_t kind;
+        const char *name;
+        const char *detail;
+    } *debug_ext;
+    size_t debug_ext_count;
+    size_t debug_ext_cap;
+
     int debug_info;
 } wasmicc_ir_module;
 
@@ -364,6 +372,13 @@ uint32_t wasmicc_ir_add_indirect_sig(
     const wasmicc_ir_vtype *params,
     size_t param_count,
     wasmicc_ir_vtype ret_type
+);
+
+void wasmicc_ir_add_debug_ext(
+    wasmicc_ir_module *mod,
+    uint8_t kind,
+    const char *name,
+    const char *detail
 );
 
 #endif /* WASMICC_IR_H */

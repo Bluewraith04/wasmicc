@@ -238,6 +238,7 @@ static int lower_lvalue(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         return lower_lvalue(ctx, e->as.cast.expr);
     }
     if (e->kind == WASMICC_CPPEXPR_CONSTRUCT ||
+        e->kind == WASMICC_CPPEXPR_INIT_LIST ||
         ((e->kind == WASMICC_CPPEXPR_CALL || e->kind == WASMICC_CPPEXPR_METHOD_CALL) &&
          e->type != NULL &&
          (wasmicc_cpp_type_is_ref(e->type) || e->type->kind == WASMICC_CPPTYPE_CLASS))) {
@@ -664,6 +665,22 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off);
         break;
     }
+    case WASMICC_CPPEXPR_INIT_LIST: {
+        const wasmicc_cpp_type *ct = e->type;
+        uint32_t sz = (ct != NULL && ct->size > 0u) ? ct->size : 4u;
+        uint32_t al = (ct != NULL && ct->align > 0u) ? ct->align : 4u;
+        uint32_t off = wasmicc_ir_func_alloc_frame(ctx->cur_fn, sz, al);
+        size_t k;
+        if (ct != NULL && ct->kind == WASMICC_CPPTYPE_CLASS) {
+            for (k = 0u; k < e->as.init_list.item_count && k < ct->field_count; ++k) {
+                wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off + ct->fields[k].offset);
+                lower_expr(ctx, e->as.init_list.items[k]);
+                emit_store_for_type(ctx, ct->fields[k].type);
+            }
+        }
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off);
+        break;
+    }
     default:
         wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, 0);
         break;
@@ -721,7 +738,15 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
                     wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_CALL, cm->id);
                 }
             } else if (s->as.var_decl.init != NULL) {
-                if (sym->type != NULL && sym->type->kind == WASMICC_CPPTYPE_CLASS) {
+                if (sym->type != NULL && sym->type->kind == WASMICC_CPPTYPE_CLASS &&
+                    s->as.var_decl.init->kind == WASMICC_CPPEXPR_INIT_LIST) {
+                    size_t k;
+                    for (k = 0u; k < s->as.var_decl.init->as.init_list.item_count && k < sym->type->field_count; ++k) {
+                        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off + sym->type->fields[k].offset);
+                        lower_expr(ctx, s->as.var_decl.init->as.init_list.items[k]);
+                        emit_store_for_type(ctx, sym->type->fields[k].type);
+                    }
+                } else if (sym->type != NULL && sym->type->kind == WASMICC_CPPTYPE_CLASS) {
                     wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off);
                     lower_expr(ctx, s->as.var_decl.init);
                     wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)sz);
@@ -883,6 +908,80 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
     }
 }
 
+static size_t dbg_append_str(char *buf, size_t pos, size_t cap, const char *s)
+{
+    size_t n;
+    if (s == NULL) return pos;
+    n = strlen(s);
+    if (pos + n + 1u > cap) return pos;
+    memcpy(buf + pos, s, n);
+    buf[pos + n] = '\0';
+    return pos + n;
+}
+
+static size_t dbg_append_u32(char *buf, size_t pos, size_t cap, uint32_t v)
+{
+    char tmp[16];
+    size_t k = 0u;
+    if (v == 0u) return dbg_append_str(buf, pos, cap, "0");
+    while (v > 0u && k < sizeof(tmp)) {
+        tmp[k++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    }
+    while (k > 0u && pos + 2u <= cap) {
+        buf[pos++] = tmp[--k];
+        buf[pos] = '\0';
+    }
+    return pos;
+}
+
+static void emit_cpp_class_debug_records(wasmicc_arena *arena, wasmicc_ir_module *out_mod, const wasmicc_cpp_type *cls)
+{
+    char *detail;
+    size_t pos = 0u;
+    size_t cap = 512u;
+    size_t k;
+    if (!out_mod->debug_info || cls == NULL || cls->tag == NULL) return;
+
+    detail = (char *)wasmicc_arena_alloc(arena, cap);
+    if (detail != NULL) {
+        detail[0] = '\0';
+        pos = dbg_append_str(detail, pos, cap, "size=");
+        pos = dbg_append_u32(detail, pos, cap, cls->size);
+        pos = dbg_append_str(detail, pos, cap, ";fields=");
+        for (k = 0u; k < cls->field_count; ++k) {
+            if (k > 0u) pos = dbg_append_str(detail, pos, cap, ",");
+            pos = dbg_append_str(detail, pos, cap, cls->fields[k].name != NULL ? cls->fields[k].name : "_");
+            pos = dbg_append_str(detail, pos, cap, "@");
+            pos = dbg_append_u32(detail, pos, cap, cls->fields[k].offset);
+        }
+        wasmicc_ir_add_debug_ext(out_mod, 1u, cls->tag, detail);
+    }
+
+    if (cls->has_vptr && cls->vtable_count > 0u) {
+        char *vdet = (char *)wasmicc_arena_alloc(arena, cap);
+        size_t vp = 0u;
+        if (vdet != NULL) {
+            vdet[0] = '\0';
+            for (k = 0u; k < cls->vtable_count; ++k) {
+                const wasmicc_cpp_method *m = cls->vtable[k].impl_method;
+                if (k > 0u) vp = dbg_append_str(vdet, vp, cap, ",");
+                vp = dbg_append_str(vdet, vp, cap, "slot");
+                vp = dbg_append_u32(vdet, vp, cap, (uint32_t)k);
+                vp = dbg_append_str(vdet, vp, cap, ":");
+                vp = dbg_append_str(vdet, vp, cap, (m != NULL && m->name != NULL) ? m->name : "dtor");
+            }
+            wasmicc_ir_add_debug_ext(out_mod, 2u, cls->tag, vdet);
+        }
+    }
+
+    if (strncmp(cls->tag, "vector", 6u) == 0 ||
+        strncmp(cls->tag, "string", 6u) == 0 ||
+        strncmp(cls->tag, "unique_ptr", 10u) == 0) {
+        wasmicc_ir_add_debug_ext(out_mod, 4u, cls->tag, "container");
+    }
+}
+
 int wasmicc_cpp_lower(
     wasmicc_arena *arena,
     wasmicc_diag_list *diags,
@@ -894,11 +993,11 @@ int wasmicc_cpp_lower(
 {
     cpp_lower_ctx ctx;
     size_t i;
-    (void)debug_info;
     (void)trap_signed_overflow;
 
     if (arena == NULL || tu == NULL || out_mod == NULL) return 0;
     wasmicc_ir_module_init(out_mod, arena);
+    out_mod->debug_info = debug_info;
     memset(&ctx, 0, sizeof(ctx));
     ctx.arena = arena;
     ctx.diags = diags;
@@ -974,9 +1073,10 @@ int wasmicc_cpp_lower(
         }
     }
 
-    /* Pass 1B: emit vtables for polymorphic classes */
+    /* Pass 1B: emit vtables for polymorphic classes and class debug records */
     for (i = 0u; i < tu->class_count; ++i) {
         const wasmicc_cpp_type *cls = tu->classes[i];
+        emit_cpp_class_debug_records(arena, out_mod, cls);
         if (cls != NULL && cls->has_vptr && cls->vtable_count > 0u) {
             uint32_t vsz = (uint32_t)cls->vtable_count * 4u;
             uint8_t *vbuf = (uint8_t *)wasmicc_arena_calloc(arena, vsz, 1u);
@@ -1018,7 +1118,14 @@ int wasmicc_cpp_lower(
         ctx.block_depth = 0u;
 
         if (ctx.has_sret) ctx.sret_local = (uint32_t)(p_ir++);
-        if (ctx.has_this) ctx.this_local = (uint32_t)(p_ir++);
+        if (ctx.has_this) {
+            ctx.this_local = (uint32_t)(p_ir++);
+            if (out_mod->debug_info) {
+                wasmicc_ir_add_debug_ext(
+                    out_mod, 3u, d->sym->mangled_name,
+                    d->cls_type->tag != NULL ? d->cls_type->tag : "this");
+            }
+        }
         for (k = 0u; k < d->param_count; ++k) {
             uint32_t loc = (uint32_t)(p_ir++);
             int is_r = (d->params[k] != NULL && wasmicc_cpp_type_is_ref(d->params[k]->type));

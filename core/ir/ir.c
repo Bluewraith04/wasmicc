@@ -464,3 +464,31 @@ uint32_t wasmicc_ir_add_indirect_sig(
     }
     return (uint32_t)mod->indirect_sig_count++;
 }
+
+void wasmicc_ir_add_debug_ext(
+    wasmicc_ir_module *mod,
+    uint8_t kind,
+    const char *name,
+    const char *detail
+)
+{
+    if (mod == NULL || mod->arena == NULL) {
+        return;
+    }
+    if (mod->debug_ext_count == mod->debug_ext_cap) {
+        size_t nc = mod->debug_ext_cap == 0u ? 16u : mod->debug_ext_cap * 2u;
+        void *nr = wasmicc_arena_alloc(mod->arena, nc * sizeof(*mod->debug_ext));
+        if (nr == NULL) {
+            return;
+        }
+        if (mod->debug_ext_count > 0u && mod->debug_ext != NULL) {
+            memcpy(nr, mod->debug_ext, mod->debug_ext_count * sizeof(*mod->debug_ext));
+        }
+        mod->debug_ext = nr;
+        mod->debug_ext_cap = nc;
+    }
+    mod->debug_ext[mod->debug_ext_count].kind = kind;
+    mod->debug_ext[mod->debug_ext_count].name = name;
+    mod->debug_ext[mod->debug_ext_count].detail = detail;
+    mod->debug_ext_count++;
+}

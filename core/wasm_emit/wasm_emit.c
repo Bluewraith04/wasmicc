@@ -977,6 +977,12 @@ int wasmicc_wasm_emit(
                     buf_str(&sec, v->type_name != NULL ? v->type_name : "");
                 }
             }
+            buf_uleb128(&sec, (uint32_t)mod->debug_ext_count);
+            for (i = 0u; i < mod->debug_ext_count; ++i) {
+                buf_u8(&sec, mod->debug_ext[i].kind);
+                buf_str(&sec, mod->debug_ext[i].name != NULL ? mod->debug_ext[i].name : "");
+                buf_str(&sec, mod->debug_ext[i].detail != NULL ? mod->debug_ext[i].detail : "");
+            }
             buf_section(&out, 0u, &sec);
         }
     }
