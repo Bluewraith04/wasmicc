@@ -1,0 +1,14 @@
+#ifndef WASMICC_CPP_CSTDLIB
+#define WASMICC_CPP_CSTDLIB
+extern "C" {
+#include <stdlib.h>
+}
+namespace std {
+using ::malloc;
+using ::calloc;
+using ::realloc;
+using ::free;
+using ::abort;
+using ::abs;
+}
+#endif

@@ -1,0 +1,16 @@
+#ifndef WASMICC_CPP_ITERATOR
+#define WASMICC_CPP_ITERATOR
+#include <cstddef>
+namespace std {
+template <typename C>
+auto begin(C &c) { return c.begin(); }
+template <typename C>
+auto end(C &c) { return c.end(); }
+template <typename T, size_t N>
+T *begin(T (&arr)[N]) { return arr; }
+template <typename T, size_t N>
+T *end(T (&arr)[N]) { return arr + N; }
+template <typename It>
+size_t distance(It first, It last) { return static_cast<size_t>(last - first); }
+}
+#endif

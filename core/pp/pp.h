@@ -13,12 +13,15 @@
 #define WASMICC_PP_MAX_MACRO_DEPTH 64u
 #define WASMICC_PP_MAX_IF_DEPTH 128u
 
+typedef const char *(*wasmicc_pp_extra_header_fn)(const char *name, size_t *out_len);
+
 typedef struct wasmicc_pp_opts {
     const wasmicc_lex_tables *tables;
     const char *const *include_dirs;
     size_t include_dir_count;
     const char *std_name;
     int debug_info;
+    wasmicc_pp_extra_header_fn extra_header_lookup;
 } wasmicc_pp_opts;
 
 typedef struct wasmicc_macro wasmicc_macro;

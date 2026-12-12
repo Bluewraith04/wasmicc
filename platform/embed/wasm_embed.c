@@ -1,5 +1,8 @@
 #include "driver/driver.h"
 #include "c_frontend.h"
+#if WASMICC_WITH_CPP
+#include "cpp_frontend.h"
+#endif
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -288,7 +291,13 @@ WASMICC_EXPORT("compile")
 int compile(const char *argv_nul_sep, size_t argv_len)
 {
     wasmicc_host host;
+#if WASMICC_WITH_CPP
+    const wasmicc_frontend *frontends[2];
+    size_t nfe = 2u;
+#else
     const wasmicc_frontend *frontends[1];
+    size_t nfe = 1u;
+#endif
     const char *argv[128];
     int argc = 1;
     size_t pos = 0u;
@@ -326,7 +335,10 @@ int compile(const char *argv_nul_sep, size_t argv_len)
     host.user_data = NULL;
 
     frontends[0] = wasmicc_c_frontend();
-    rc = wasmicc_driver_run(&host, frontends, 1u, argc, argv);
+#if WASMICC_WITH_CPP
+    frontends[1] = wasmicc_cpp_frontend();
+#endif
+    rc = wasmicc_driver_run(&host, frontends, nfe, argc, argv);
     (void)append_buf(&g_diag_buf, &g_diag_len, &g_diag_cap, "]", 1u);
     return rc;
 }

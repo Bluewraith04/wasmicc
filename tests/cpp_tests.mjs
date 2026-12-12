@@ -52,14 +52,22 @@ extern "C" int run() {
 `,
         },
     ];
-    const cpTests = CPP_CORPUS.slice(0, 10).concat(cp53Extra);
+    const cpTests = CPP_CORPUS.concat(cp53Extra);
+    const sysLibDir = path.join(process.cwd(), "build", "dist", "sysroot", "lib");
+    const libcA = path.join(sysLibDir, "libc.a");
+    const stlRtA = path.join(sysLibDir, "libstl_rt.a");
     for (const tc of cpTests) {
         const cPath = path.join(outDir, `${tc.name}.cpp`);
         const wPath = path.join(outDir, `${tc.name}.wasm`);
         const zPath = path.join(outDir, `${tc.name}_zig.wasm`);
+        const needsLib = tc.code.includes("#include <");
         fs.writeFileSync(cPath, tc.code, "utf8");
 
-        const rw = spawnSync(WASMICCPP, [cPath, "-o", wPath], { encoding: "utf8" });
+        const sysrootDir = path.join(process.cwd(), "build", "dist", "sysroot");
+        const wArgs = needsLib && fs.existsSync(libcA)
+            ? [cPath, "--sysroot", sysrootDir, "-lstl_rt", "-lc", "-o", wPath]
+            : [cPath, "-o", wPath];
+        const rw = spawnSync(WASMICCPP, wArgs, { encoding: "utf8" });
         if (rw.status !== 0) {
             fail(`cpp ${tc.name} compile failed:\n${rw.stderr}`);
             continue;
@@ -82,17 +90,17 @@ extern "C" int run() {
             ? `\nextern "C" void __cxa_pure_virtual() {}\nvoid operator delete(void *) noexcept {}\nvoid operator delete(void *, unsigned long) noexcept {}\n`
             : "";
         fs.writeFileSync(zSrcPath, tc.code + zigStubs, "utf8");
-        const rz = spawnSync(
-            "zig",
-            [
-                "c++", "--target=wasm32-freestanding",
-                "-mcpu=mvp+sign_ext+bulk_memory+mutable_globals+nontrapping_fptoint",
-                "-fno-exceptions", "-fno-rtti", "-fno-sanitize=undefined",
-                "-nostdlib", "-Wl,--no-entry", `-Wl,--export=${tc.entry}`,
-                zSrcPath, "-o", zPath,
-            ],
-            { encoding: "utf8" }
-        );
+        const zArgs = [
+            "c++", "--target=wasm32-freestanding",
+            "-mcpu=mvp+sign_ext+bulk_memory+mutable_globals+nontrapping_fptoint",
+            "-fno-exceptions", "-fno-rtti", "-fno-sanitize=undefined",
+            "-nostdlib", "-Wl,--no-entry", `-Wl,--export=${tc.entry}`,
+            ...(needsLib && fs.existsSync(libcA)
+                ? ["-I", path.join(process.cwd(), "subprojects", "cpp", "headers"), "-I", path.join(process.cwd(), "runtime", "libc", "include"), zSrcPath, stlRtA, libcA]
+                : [zSrcPath]),
+            "-o", zPath,
+        ];
+        const rz = spawnSync("zig", zArgs, { encoding: "utf8" });
         if (rz.status !== 0) {
             fail(`cpp ${tc.name} zig c++ failed:\n${rz.stderr}`);
             continue;
@@ -122,5 +130,32 @@ extern "C" int run() {
                 fail("cpp -g wasmicc.debug missing class/vtable/this records");
             }
         }
+    }
+
+    // 5. CP 5.4 Debug-mode STL bounds checks (-g traps on OOB, LIB-CPP-07/08)
+    if (fs.existsSync(libcA)) {
+        const oobSrc = path.join(outDir, "cpp_oob.cpp");
+        const oobWasm = path.join(outDir, "cpp_oob.wasm");
+        fs.writeFileSync(oobSrc, `#include <vector>\nextern "C" int run() { std::vector<int> v; v.push_back(7); return v[5]; }\n`, "utf8");
+        const rOob = spawnSync(WASMICCPP, ["-g", oobSrc, "--sysroot", path.join(process.cwd(), "build", "dist", "sysroot"), "-lstl_rt", "-lc", "-o", oobWasm], { encoding: "utf8" });
+        if (rOob.status !== 0) {
+            fail(`cpp -g OOB compile failed:\n${rOob.stderr}`);
+        } else {
+            const { instance: iOob } = await WebAssembly.instantiate(fs.readFileSync(oobWasm), {});
+            let trapped = false;
+            try { iOob.exports.run(); } catch { trapped = true; }
+            if (!trapped) fail("cpp -g OOB vector::operator[] should trap");
+        }
+    }
+
+    // 6. M5 FR-SEP-08: byte-identical C output between wasmicc and wasmicc++
+    const sepC = path.join(outDir, "sep_c.c");
+    const sepCW1 = path.join(outDir, "sep_c1.wasm");
+    const sepCW2 = path.join(outDir, "sep_c2.wasm");
+    fs.writeFileSync(sepC, "int add(int a, int b) { return a + b; }\nint main(void) { return add(20, 22); }\n", "utf8");
+    const rc1 = spawnSync(WASMICC, [sepC, "-o", sepCW1], { encoding: "utf8" });
+    const rc2 = spawnSync(WASMICCPP, [sepC, "-o", sepCW2], { encoding: "utf8" });
+    if (rc1.status !== 0 || rc2.status !== 0 || !fs.readFileSync(sepCW1).equals(fs.readFileSync(sepCW2))) {
+        fail("FR-SEP-08: wasmicc and wasmicc++ did not produce byte-identical C output");
     }
 }

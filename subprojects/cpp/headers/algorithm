@@ -1,0 +1,57 @@
+#ifndef WASMICC_CPP_ALGORITHM
+#define WASMICC_CPP_ALGORITHM
+#include <cstddef>
+#include <utility>
+namespace std {
+template <typename T>
+const T &min(const T &a, const T &b) { return (b < a) ? b : a; }
+template <typename T>
+const T &max(const T &a, const T &b) { return (a < b) ? b : a; }
+
+template <typename It>
+void reverse(It first, It last) {
+    while (first < last) {
+        last--;
+        if (first < last) {
+            auto tmp = *first;
+            *first = *last;
+            *last = tmp;
+            first++;
+        }
+    }
+}
+
+template <typename It>
+void sort(It first, It last) {
+    if (first >= last) return;
+    for (It i = first + 1; i < last; ++i) {
+        auto key = *i;
+        It j = i;
+        while (j > first && key < *(j - 1)) {
+            *j = *(j - 1);
+            --j;
+        }
+        *j = key;
+    }
+}
+
+template <typename It, typename T>
+It find(It first, It last, const T &val) {
+    for (; first != last; ++first) {
+        if (*first == val) return first;
+    }
+    return last;
+}
+
+template <typename It, typename T>
+void fill(It first, It last, const T &val) {
+    for (; first != last; ++first) *first = val;
+}
+
+template <typename InIt, typename OutIt>
+OutIt copy(InIt first, InIt last, OutIt d_first) {
+    for (; first != last; ++first, ++d_first) *d_first = *first;
+    return d_first;
+}
+}
+#endif

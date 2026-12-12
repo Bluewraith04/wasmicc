@@ -95,7 +95,8 @@ typedef enum wasmicc_cpp_expr_kind {
     WASMICC_CPPEXPR_CONSTRUCT,
     WASMICC_CPPEXPR_NEW,
     WASMICC_CPPEXPR_DELETE,
-    WASMICC_CPPEXPR_INIT_LIST
+    WASMICC_CPPEXPR_INIT_LIST,
+    WASMICC_CPPEXPR_TRAP
 } wasmicc_cpp_expr_kind;
 
 struct wasmicc_cpp_expr {

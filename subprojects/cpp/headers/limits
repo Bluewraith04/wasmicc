@@ -1,0 +1,22 @@
+#ifndef WASMICC_CPP_LIMITS
+#define WASMICC_CPP_LIMITS
+#include <climits>
+namespace std {
+template <typename T>
+struct numeric_limits {
+    static constexpr bool is_specialized = false;
+};
+template <>
+struct numeric_limits<int> {
+    static constexpr bool is_specialized = true;
+    static constexpr int min() { return INT_MIN; }
+    static constexpr int max() { return INT_MAX; }
+};
+template <>
+struct numeric_limits<unsigned int> {
+    static constexpr bool is_specialized = true;
+    static constexpr unsigned int min() { return 0; }
+    static constexpr unsigned int max() { return UINT_MAX; }
+};
+}
+#endif

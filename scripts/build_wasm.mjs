@@ -80,6 +80,50 @@ export function buildWasmCompiler() {
     };
 }
 
+export function buildWasmCppCompiler() {
+    const outCpp = path.join(ROOT, "build", "wasmicc++.wasm");
+    fs.mkdirSync(path.dirname(outCpp), { recursive: true });
+    const sources = [
+        ...collectCFiles(path.join(ROOT, "core")),
+        ...collectCFiles(path.join(ROOT, "subprojects", "c")),
+        ...collectCFiles(path.join(ROOT, "subprojects", "cpp")),
+        ...collectCFiles(path.join(ROOT, "runtime", "libc", "src")),
+        path.join(ROOT, "platform", "embed", "wasm_embed.c"),
+    ];
+    const args = [
+        "cc",
+        "--target=wasm32-freestanding",
+        "-mcpu=mvp+sign_ext+bulk_memory+mutable_globals+nontrapping_fptoint",
+        "-std=c99",
+        "-Oz",
+        "-DWASMICC_WITH_CPP=1",
+        "-fno-sanitize=undefined",
+        "-nostdlib",
+        "-Wl,--no-entry",
+        "-Wl,--export-dynamic",
+        "-Wl,--strip-all",
+        `-I${path.join(ROOT, "core")}`,
+        `-I${path.join(ROOT, "core", "headers")}`,
+        `-I${path.join(ROOT, "subprojects", "c")}`,
+        `-I${path.join(ROOT, "subprojects", "cpp")}`,
+        `-I${path.join(ROOT, "runtime", "libc", "include")}`,
+        ...sources,
+        "-o",
+        outCpp,
+    ];
+    const res = spawnSync("zig", args, { encoding: "utf8" });
+    if (res.status !== 0) {
+        throw new Error(`zig cc buildWasmCppCompiler failed:\n${res.stderr}`);
+    }
+    const val = spawnSync("wasm-tools", ["validate", `--features=${FEATURES}`, outCpp], { encoding: "utf8" });
+    if (val.status !== 0) {
+        throw new Error(`wasm-tools validate wasmicc++.wasm failed:\n${val.stderr}`);
+    }
+    const rawBytes = fs.readFileSync(outCpp);
+    const gzBytes = zlib.gzipSync(rawBytes, { level: 9 });
+    return { path: outCpp, rawBytes: rawBytes.length, gzBytes: gzBytes.length };
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 if (isMain) {
     const info = buildWasmCompiler();

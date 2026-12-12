@@ -127,6 +127,34 @@ export function buildPacks() {
     });
     fs.writeFileSync(path.join(PACKS_DIR, "test_extra.pack.json"), extraPack.jsonBytes);
 
+    // stl-rt Base pack (wasmicc++ only, LIB-CPP-09 <= 8 KB gz)
+    const stlRtC = path.join(ROOT, "runtime", "stl_rt", "stl_rt.c");
+    const stlRtO = path.join(tmpLibc, "libstl_rt.o");
+    const rStlRt = spawnSync(WASMICC, ["-c", stlRtC, "-I", libcInc, "-o", stlRtO], { encoding: "utf8" });
+    if (rStlRt.status !== 0) {
+        throw new Error(`build_packs stl_rt failed:\n${rStlRt.stderr}`);
+    }
+    const stlRtPack = makePack("stl-rt", "base", {
+        "/wasmicc/lib/libstl_rt.o": fs.readFileSync(stlRtO),
+        "/wasmicc/lib/index": "stl_rt: libstl_rt.o\n",
+    });
+    fs.writeFileSync(path.join(PACKS_DIR, "stl-rt.pack.json"), stlRtPack.jsonBytes);
+    if (stlRtPack.gzBytes.length > 8 * 1024) {
+        throw new Error(`stl-rt pack gz=${stlRtPack.gzBytes.length} B > 8 KB`);
+    }
+
+    // stl headers pack (wasmicc++ only, LIB-NFR-SIZE-05 <= 80 KB gz)
+    const cppHdrDir = path.join(ROOT, "subprojects", "cpp", "headers");
+    const stlFiles = {};
+    for (const hname of fs.readdirSync(cppHdrDir).sort()) {
+        stlFiles[`/wasmicc/include/c++/${hname}`] = fs.readFileSync(path.join(cppHdrDir, hname), "utf8");
+    }
+    const stlPack = makePack("stl", "on-demand", stlFiles);
+    fs.writeFileSync(path.join(PACKS_DIR, "stl.pack.json"), stlPack.jsonBytes);
+    if (stlPack.gzBytes.length > 80 * 1024) {
+        throw new Error(`stl pack gz=${stlPack.gzBytes.length} B > 80 KB`);
+    }
+
     // Manifest
     const manifest = {
         formatVersion: WASMICC_PACK_FORMAT_VERSION,
@@ -162,6 +190,27 @@ export function buildPacks() {
                 sha256: extraPack.sha256,
                 rawBytes: extraPack.jsonBytes.length,
                 gzBytes: extraPack.gzBytes.length,
+            },
+            "stl-rt": {
+                name: "stl-rt",
+                url: "packs/stl-rt.pack.json",
+                tier: "base",
+                cppOnly: true,
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: stlRtPack.sha256,
+                rawBytes: stlRtPack.jsonBytes.length,
+                gzBytes: stlRtPack.gzBytes.length,
+            },
+            stl: {
+                name: "stl",
+                url: "packs/stl.pack.json",
+                tier: "on-demand",
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: stlPack.sha256,
+                rawBytes: stlPack.jsonBytes.length,
+                gzBytes: stlPack.gzBytes.length,
             },
         },
     };
@@ -200,6 +249,35 @@ export function buildPacks() {
     if (rar.status !== 0) {
         throw new Error(`zig ar libc.a failed:\n${rar.stderr}`);
     }
+    fs.copyFileSync(stlRtO, path.join(SYSROOT_DIR, "lib", "libstl_rt.o"));
+    for (const objName of libcObjNames) {
+        fs.copyFileSync(path.join(tmpLibc, objName), path.join(SYSROOT_DIR, "lib", objName));
+    }
+    fs.writeFileSync(
+        path.join(SYSROOT_DIR, "lib", "index"),
+        `c: ${libcObjNames.join(" ")}\nstl_rt: libstl_rt.o\n`,
+        "utf8"
+    );
+    const stlRtSysO = path.join(tmpLibc, "stl_rt_sys.o");
+    const rStlSys = spawnSync(
+        "zig",
+        [
+            "cc", "--target=wasm32-freestanding",
+            "-mcpu=mvp+sign_ext+bulk_memory+mutable_globals+nontrapping_fptoint",
+            "-O2", "-fno-sanitize=undefined", "-c",
+            "-I", libcInc, stlRtC, "-o", stlRtSysO,
+        ],
+        { encoding: "utf8" }
+    );
+    if (rStlSys.status !== 0) {
+        throw new Error(`sysroot zig cc stl_rt.c failed:\n${rStlSys.stderr}`);
+    }
+    const stlRtA = path.join(SYSROOT_DIR, "lib", "libstl_rt.a");
+    if (fs.existsSync(stlRtA)) fs.unlinkSync(stlRtA);
+    const rStlAr = spawnSync("zig", ["ar", "rcs", stlRtA, stlRtSysO], { encoding: "utf8" });
+    if (rStlAr.status !== 0) {
+        throw new Error(`zig ar libstl_rt.a failed:\n${rStlAr.stderr}`);
+    }
 
     return {
         distDir: DIST_DIR,
@@ -207,6 +285,8 @@ export function buildPacks() {
         sysrootDir: SYSROOT_DIR,
         libcGz: libcPack.gzBytes.length,
         envGz: envPack.gzBytes.length,
+        stlRtGz: stlRtPack.gzBytes.length,
+        stlGz: stlPack.gzBytes.length,
         baseExclLibcGz,
         manifest,
     };

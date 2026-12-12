@@ -1,0 +1,31 @@
+#ifndef WASMICC_CPP_UTILITY
+#define WASMICC_CPP_UTILITY
+#include <type_traits>
+namespace std {
+template <typename T>
+typename remove_reference<T>::type &&move(T &&t) {
+    return static_cast<typename remove_reference<T>::type &&>(t);
+}
+template <typename T>
+T &&forward(typename remove_reference<T>::type &t) {
+    return static_cast<T &&>(t);
+}
+template <typename T>
+void swap(T &a, T &b) {
+    T tmp = static_cast<T &&>(a);
+    a = static_cast<T &&>(b);
+    b = static_cast<T &&>(tmp);
+}
+template <typename A, typename B>
+struct pair {
+    A first;
+    B second;
+    pair() : first(), second() {}
+    pair(const A &a, const B &b) : first(a), second(b) {}
+};
+template <typename A, typename B>
+pair<A, B> make_pair(const A &a, const B &b) {
+    return pair<A, B>(a, b);
+}
+}
+#endif

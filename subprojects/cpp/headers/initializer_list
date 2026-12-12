@@ -1,0 +1,17 @@
+#ifndef WASMICC_CPP_INITIALIZER_LIST
+#define WASMICC_CPP_INITIALIZER_LIST
+#include <cstddef>
+namespace std {
+template <typename T>
+class initializer_list {
+    const T *ptr_;
+    size_t len_;
+public:
+    initializer_list() : ptr_(nullptr), len_(0) {}
+    initializer_list(const T *p, size_t n) : ptr_(p), len_(n) {}
+    size_t size() const { return len_; }
+    const T *begin() const { return ptr_; }
+    const T *end() const { return ptr_ + len_; }
+};
+}
+#endif

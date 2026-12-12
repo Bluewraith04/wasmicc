@@ -171,6 +171,9 @@ void wasmicc_pp_init(
     wasmicc_pp_define_int(pp, "WASMICC_VERSION_MINOR", WASMICC_VERSION_MINOR);
     wasmicc_pp_define_int(pp, "WASMICC_VERSION_PATCH", WASMICC_VERSION_PATCH);
     wasmicc_pp_define(pp, "__STDC__", "1");
+    if (pp->opts.debug_info) {
+        wasmicc_pp_define(pp, "__WASMICC_DEBUG__", "1");
+    }
     wasmicc_pp_define(pp, "__STDC_HOSTED__", "0");
     {
         const char *stdc_ver = "201710L";
@@ -1306,6 +1309,14 @@ static wasmicc_file_id wasmicc_pp_resolve_include(
             if (fid != WASMICC_FILE_INVALID) {
                 return fid;
             }
+        }
+    }
+
+    if (pp->opts.extra_header_lookup != NULL) {
+        size_t ehlen = 0u;
+        const char *eh = pp->opts.extra_header_lookup(name, &ehlen);
+        if (eh != NULL) {
+            return wasmicc_source_add_buffer(pp->src, name, eh, ehlen);
         }
     }
 

@@ -51,6 +51,7 @@ typedef struct cpp_lower_ctx {
     cpp_loop_ctx loops[32];
     size_t loop_depth;
     uint32_t block_depth;
+    int suppress_ref_deref;
 } cpp_lower_ctx;
 
 static wasmicc_ir_vtype type_to_ir(const wasmicc_cpp_type *ty)
@@ -238,11 +239,30 @@ static int lower_lvalue(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         return lower_lvalue(ctx, e->as.cast.expr);
     }
     if (e->kind == WASMICC_CPPEXPR_CONSTRUCT ||
-        e->kind == WASMICC_CPPEXPR_INIT_LIST ||
-        ((e->kind == WASMICC_CPPEXPR_CALL || e->kind == WASMICC_CPPEXPR_METHOD_CALL) &&
-         e->type != NULL &&
-         (wasmicc_cpp_type_is_ref(e->type) || e->type->kind == WASMICC_CPPTYPE_CLASS))) {
+        e->kind == WASMICC_CPPEXPR_INIT_LIST) {
         lower_expr(ctx, e);
+        return 1;
+    }
+    if ((e->kind == WASMICC_CPPEXPR_CALL || e->kind == WASMICC_CPPEXPR_METHOD_CALL) &&
+        e->type != NULL &&
+        (wasmicc_cpp_type_is_ref(e->type) || e->type->kind == WASMICC_CPPTYPE_CLASS)) {
+        int prev_sup = ctx->suppress_ref_deref;
+        ctx->suppress_ref_deref = 1;
+        lower_expr(ctx, e);
+        ctx->suppress_ref_deref = prev_sup;
+        return 1;
+    }
+    if (e->kind == WASMICC_CPPEXPR_TERNARY && wasmicc_cpp_type_is_ref(e->type)) {
+        uint32_t res_local = wasmicc_ir_func_add_local(ctx->cur_fn, WASMICC_IR_I32);
+        lower_expr(ctx, e->as.ternary.cond);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_IF, 0x40u);
+        if (!lower_lvalue(ctx, e->as.ternary.then_e)) lower_expr(ctx, e->as.ternary.then_e);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, res_local);
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_ELSE);
+        if (!lower_lvalue(ctx, e->as.ternary.else_e)) lower_expr(ctx, e->as.ternary.else_e);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, res_local);
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, res_local);
         return 1;
     }
     return 0;
@@ -378,13 +398,18 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
             op == WASMICC_CPPUNOP_POST_INC || op == WASMICC_CPPUNOP_POST_DEC) {
             int is_inc = (op == WASMICC_CPPUNOP_PRE_INC || op == WASMICC_CPPUNOP_POST_INC);
             int is_pre = (op == WASMICC_CPPUNOP_PRE_INC || op == WASMICC_CPPUNOP_PRE_DEC);
+            const wasmicc_cpp_type *op_t = (e->as.unary.operand != NULL)
+                ? wasmicc_cpp_type_strip_ref(e->as.unary.operand->type) : NULL;
+            uint32_t step = (op_t != NULL && op_t->kind == WASMICC_CPPTYPE_PTR &&
+                             op_t->pointee != NULL && op_t->pointee->size > 0u)
+                ? op_t->pointee->size : 1u;
             if (e->as.unary.operand != NULL && e->as.unary.operand->kind == WASMICC_CPPEXPR_IDENT) {
                 cpp_sym_map *m = find_sym_map(ctx, e->as.unary.operand->as.ident.sym);
                 if (m != NULL && !m->is_frame && !m->is_ref_local &&
                     e->as.unary.operand->as.ident.sym->kind != WASMICC_CPPSYM_GLOBAL) {
                     if (!is_pre) wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
                     wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
-                    wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, 1);
+                    wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)step);
                     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_inc ? WASMICC_OP_I32_ADD : WASMICC_OP_I32_SUB);
                     wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, m->id);
                     if (is_pre) wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, m->id);
@@ -399,7 +424,7 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
                 wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_TEE, addr_l);
                 emit_load_for_type(ctx, e->type);
                 wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_TEE, old_l);
-                wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, 1);
+                wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)step);
                 wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_inc ? WASMICC_OP_I32_ADD : WASMICC_OP_I32_SUB);
                 wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, new_l);
                 wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, addr_l);
@@ -506,6 +531,35 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, res_local);
             break;
         }
+        {
+            const wasmicc_cpp_type *lt = wasmicc_cpp_type_strip_ref(e->as.binary.lhs->type);
+            const wasmicc_cpp_type *rt = wasmicc_cpp_type_strip_ref(e->as.binary.rhs->type);
+            int lptr = (lt != NULL && lt->kind == WASMICC_CPPTYPE_PTR && lt->pointee != NULL);
+            int rptr = (rt != NULL && rt->kind == WASMICC_CPPTYPE_PTR && rt->pointee != NULL);
+            if ((op == WASMICC_CPPBIN_ADD || op == WASMICC_CPPBIN_SUB) && lptr && !rptr) {
+                uint32_t esz = lt->pointee->size > 0u ? lt->pointee->size : 4u;
+                lower_expr(ctx, e->as.binary.lhs);
+                lower_expr(ctx, e->as.binary.rhs);
+                if (esz != 1u) {
+                    wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)esz);
+                    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_MUL);
+                }
+                wasmicc_ir_emit(ctx->mod, ctx->cur_fn,
+                    op == WASMICC_CPPBIN_ADD ? WASMICC_OP_I32_ADD : WASMICC_OP_I32_SUB);
+                break;
+            }
+            if (op == WASMICC_CPPBIN_SUB && lptr && rptr) {
+                uint32_t esz = lt->pointee->size > 0u ? lt->pointee->size : 4u;
+                lower_expr(ctx, e->as.binary.lhs);
+                lower_expr(ctx, e->as.binary.rhs);
+                wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SUB);
+                if (esz > 1u) {
+                    wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)esz);
+                    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_DIV_S);
+                }
+                break;
+            }
+        }
         lower_expr(ctx, e->as.binary.lhs);
         lower_expr(ctx, e->as.binary.rhs);
         switch (op) {
@@ -573,6 +627,11 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         }
         if (ret_cls) {
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, sret_off);
+        } else if (!ctx->suppress_ref_deref && wasmicc_cpp_type_is_ref(e->type)) {
+            const wasmicc_cpp_type *pt = wasmicc_cpp_type_strip_ref(e->type);
+            if (pt != NULL && pt->kind != WASMICC_CPPTYPE_CLASS) {
+                emit_load_for_type(ctx, pt);
+            }
         }
         break;
     }
@@ -644,6 +703,11 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         }
         if (ret_cls) {
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, sret_off);
+        } else if (!ctx->suppress_ref_deref && wasmicc_cpp_type_is_ref(e->type)) {
+            const wasmicc_cpp_type *pt = wasmicc_cpp_type_strip_ref(e->type);
+            if (pt != NULL && pt->kind != WASMICC_CPPTYPE_CLASS) {
+                emit_load_for_type(ctx, pt);
+            }
         }
         break;
     }
@@ -681,6 +745,87 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off);
         break;
     }
+    case WASMICC_CPPEXPR_NEW: {
+        const wasmicc_cpp_type *at = e->as.new_expr.alloc_type;
+        uint32_t sz = (at != NULL && at->size > 0u) ? at->size : 4u;
+        uint32_t ptr_loc = wasmicc_ir_func_add_local(ctx->cur_fn, WASMICC_IR_I32);
+        uint32_t alloc_id = (uint32_t)-1;
+        size_t fi;
+        for (fi = 0u; fi < ctx->mod->func_count; ++fi) {
+            if (ctx->mod->funcs[fi]->name != NULL && strcmp(ctx->mod->funcs[fi]->name, "_Znwm") == 0) {
+                alloc_id = ctx->mod->funcs[fi]->index;
+                break;
+            }
+        }
+        if (alloc_id == (uint32_t)-1) {
+            wasmicc_ir_vtype pt = WASMICC_IR_I32;
+            wasmicc_ir_func *fn = wasmicc_ir_add_extern_func(ctx->mod, "_Znwm", &pt, 1u, WASMICC_IR_I32);
+            alloc_id = fn != NULL ? fn->index : 0u;
+        }
+        wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, (int32_t)sz);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_CALL, alloc_id);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, ptr_loc);
+        if (e->as.new_expr.ctor != NULL) {
+            cpp_sym_map *cm = find_sym_map(ctx, e->as.new_expr.ctor->sym);
+            if (cm != NULL) {
+                size_t ai;
+                wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, ptr_loc);
+                for (ai = 0u; ai < e->as.new_expr.arg_count; ++ai) {
+                    const wasmicc_cpp_type *pt = (e->as.new_expr.ctor->func_type != NULL &&
+                        ai < e->as.new_expr.ctor->func_type->param_count)
+                        ? e->as.new_expr.ctor->func_type->params[ai] : NULL;
+                    lower_arg_for_param(ctx, e->as.new_expr.args[ai], pt);
+                }
+                wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_CALL, cm->id);
+            }
+        } else if (e->as.new_expr.arg_count == 1u && e->as.new_expr.args != NULL) {
+            wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, ptr_loc);
+            lower_expr(ctx, e->as.new_expr.args[0]);
+            emit_store_for_type(ctx, at);
+        }
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, ptr_loc);
+        break;
+    }
+    case WASMICC_CPPEXPR_DELETE: {
+        uint32_t ptr_loc = wasmicc_ir_func_add_local(ctx->cur_fn, WASMICC_IR_I32);
+        uint32_t free_id = (uint32_t)-1;
+        size_t fi;
+        for (fi = 0u; fi < ctx->mod->func_count; ++fi) {
+            if (ctx->mod->funcs[fi]->name != NULL && strcmp(ctx->mod->funcs[fi]->name, "_ZdlPv") == 0) {
+                free_id = ctx->mod->funcs[fi]->index;
+                break;
+            }
+        }
+        if (free_id == (uint32_t)-1) {
+            wasmicc_ir_vtype pt = WASMICC_IR_I32;
+            wasmicc_ir_func *fn = wasmicc_ir_add_extern_func(ctx->mod, "_ZdlPv", &pt, 1u, WASMICC_IR_VOID);
+            free_id = fn != NULL ? fn->index : 0u;
+        }
+        lower_expr(ctx, e->as.del_expr.ptr);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_TEE, ptr_loc);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_IF, 0x40u);
+        if (e->as.del_expr.elem_type != NULL && e->as.del_expr.elem_type->kind == WASMICC_CPPTYPE_CLASS) {
+            const wasmicc_cpp_type *et = e->as.del_expr.elem_type;
+            size_t mi;
+            for (mi = 0u; mi < et->method_count; ++mi) {
+                if (et->methods[mi].is_dtor && et->methods[mi].sym != NULL) {
+                    cpp_sym_map *dm = find_sym_map(ctx, et->methods[mi].sym);
+                    if (dm != NULL) {
+                        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, ptr_loc);
+                        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_CALL, dm->id);
+                    }
+                    break;
+                }
+            }
+        }
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, ptr_loc);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_CALL, free_id);
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
+        break;
+    }
+    case WASMICC_CPPEXPR_TRAP:
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_UNREACHABLE);
+        break;
     default:
         wasmicc_ir_emit_i32(ctx->mod, ctx->cur_fn, WASMICC_OP_CONST_I32, 0);
         break;
@@ -741,10 +886,23 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
                 if (sym->type != NULL && sym->type->kind == WASMICC_CPPTYPE_CLASS &&
                     s->as.var_decl.init->kind == WASMICC_CPPEXPR_INIT_LIST) {
                     size_t k;
-                    for (k = 0u; k < s->as.var_decl.init->as.init_list.item_count && k < sym->type->field_count; ++k) {
-                        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off + sym->type->fields[k].offset);
-                        lower_expr(ctx, s->as.var_decl.init->as.init_list.items[k]);
-                        emit_store_for_type(ctx, sym->type->fields[k].type);
+                    if (sym->type->field_count == 1u &&
+                        sym->type->fields[0].type != NULL &&
+                        sym->type->fields[0].type->kind == WASMICC_CPPTYPE_ARRAY) {
+                        const wasmicc_cpp_type *at = sym->type->fields[0].type;
+                        uint32_t esz = at->elem != NULL && at->elem->size > 0u ? at->elem->size : 4u;
+                        for (k = 0u; k < s->as.var_decl.init->as.init_list.item_count; ++k) {
+                            wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR,
+                                off + sym->type->fields[0].offset + (uint32_t)k * esz);
+                            lower_expr(ctx, s->as.var_decl.init->as.init_list.items[k]);
+                            emit_store_for_type(ctx, at->elem);
+                        }
+                    } else {
+                        for (k = 0u; k < s->as.var_decl.init->as.init_list.item_count && k < sym->type->field_count; ++k) {
+                            wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off + sym->type->fields[k].offset);
+                            lower_expr(ctx, s->as.var_decl.init->as.init_list.items[k]);
+                            emit_store_for_type(ctx, sym->type->fields[k].type);
+                        }
                     }
                 } else if (sym->type != NULL && sym->type->kind == WASMICC_CPPTYPE_CLASS) {
                     wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_FRAME_ADDR, off);
@@ -794,6 +952,11 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
     }
     case WASMICC_CPPSTMT_EXPR:
         if (s->as.expr_stmt.expr != NULL) {
+            if (s->as.expr_stmt.expr->kind == WASMICC_CPPEXPR_INT_LIT &&
+                s->as.expr_stmt.expr->type != NULL &&
+                s->as.expr_stmt.expr->type->kind == WASMICC_CPPTYPE_VOID) {
+                break;
+            }
             lower_expr(ctx, s->as.expr_stmt.expr);
             if (s->as.expr_stmt.expr->type != NULL && s->as.expr_stmt.expr->type->kind != WASMICC_CPPTYPE_VOID) {
                 wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_DROP);
@@ -890,9 +1053,16 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
             wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_RETURN);
         } else if (s->as.ret_stmt.expr != NULL && ctx->cur_ret_type != NULL &&
                    ctx->cur_ret_type->kind != WASMICC_CPPTYPE_VOID) {
-            wasmicc_ir_vtype vt = type_to_ir(ctx->cur_ret_type);
+            wasmicc_ir_vtype vt = wasmicc_cpp_type_is_ref(ctx->cur_ret_type)
+                ? WASMICC_IR_I32 : type_to_ir(ctx->cur_ret_type);
             uint32_t tmp = wasmicc_ir_func_add_local(ctx->cur_fn, vt);
-            lower_expr(ctx, s->as.ret_stmt.expr);
+            if (wasmicc_cpp_type_is_ref(ctx->cur_ret_type)) {
+                if (!lower_lvalue(ctx, s->as.ret_stmt.expr)) {
+                    lower_expr(ctx, s->as.ret_stmt.expr);
+                }
+            } else {
+                lower_expr(ctx, s->as.ret_stmt.expr);
+            }
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_SET, tmp);
             emit_dtors_down_to(ctx, 1u, 0);
             wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOCAL_GET, tmp);
@@ -1128,7 +1298,9 @@ int wasmicc_cpp_lower(
         }
         for (k = 0u; k < d->param_count; ++k) {
             uint32_t loc = (uint32_t)(p_ir++);
-            int is_r = (d->params[k] != NULL && wasmicc_cpp_type_is_ref(d->params[k]->type));
+            int is_r = (d->params[k] != NULL && d->params[k]->type != NULL &&
+                (wasmicc_cpp_type_is_ref(d->params[k]->type) ||
+                 d->params[k]->type->kind == WASMICC_CPPTYPE_CLASS));
             add_sym_map(&ctx, d->params[k], loc, 0, is_r);
         }
 

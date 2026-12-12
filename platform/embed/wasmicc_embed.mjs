@@ -244,7 +244,10 @@ export async function wasmiccCreateCompiler(options = {}) {
 
     if (options.loadBase !== false && manifest && manifest.packs) {
         for (const [name, entry] of Object.entries(manifest.packs)) {
-            if (entry.tier === "base") await loadPack(name);
+            if (entry.tier === "base") {
+                if (entry.cppOnly && !options.cpp && !(options.packs && options.packs[name])) continue;
+                await loadPack(name);
+            }
         }
     }
 

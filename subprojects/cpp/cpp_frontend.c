@@ -1,5 +1,6 @@
 #include "cpp_frontend.h"
 #include "cpp_ast.h"
+#include "cpp_headers.h"
 #include "cpp_lex_tables.h"
 #include "cpp_lower.h"
 #include "cpp_parser.h"
@@ -28,6 +29,7 @@ static int wasmicc_cpp_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_
     opts.include_dir_count = req->include_dir_count;
     opts.std_name = req->std_name;
     opts.debug_info = req->debug_info;
+    opts.extra_header_lookup = wasmicc_cpp_header_lookup;
     wasmicc_pp_init(&pp, req->arena, req->src, req->diags, &opts);
     wasmicc_pp_define(&pp, "__cplusplus", "202002L");
 

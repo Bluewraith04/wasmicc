@@ -1,0 +1,142 @@
+#ifndef WASMICC_CPP_VECTOR
+#define WASMICC_CPP_VECTOR
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+namespace std {
+template <typename T>
+class vector {
+    T *data_;
+    size_t size_;
+    size_t cap_;
+public:
+    vector() : data_(nullptr), size_(0), cap_(0) {}
+    vector(size_t n) : data_(nullptr), size_(0), cap_(0) { resize(n); }
+    vector(size_t n, const T &val) : data_(nullptr), size_(0), cap_(0) {
+        reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            data_[i] = val;
+        }
+        size_ = n;
+    }
+    vector(const vector &o) : data_(nullptr), size_(0), cap_(0) {
+        reserve(o.size_);
+        for (size_t i = 0; i < o.size_; ++i) {
+            data_[i] = o.data_[i];
+        }
+        size_ = o.size_;
+    }
+    vector(vector &&o) : data_(o.data_), size_(o.size_), cap_(o.cap_) {
+        o.data_ = nullptr;
+        o.size_ = 0;
+        o.cap_ = 0;
+    }
+    ~vector() {
+        clear();
+        if (data_ != nullptr) ::free(data_);
+    }
+    vector &operator=(const vector &o) {
+        if (this != &o) {
+            clear();
+            reserve(o.size_);
+            for (size_t i = 0; i < o.size_; ++i) {
+                data_[i] = o.data_[i];
+            }
+            size_ = o.size_;
+        }
+        return *this;
+    }
+    vector &operator=(vector &&o) {
+        if (this != &o) {
+            clear();
+            if (data_ != nullptr) ::free(data_);
+            data_ = o.data_;
+            size_ = o.size_;
+            cap_ = o.cap_;
+            o.data_ = nullptr;
+            o.size_ = 0;
+            o.cap_ = 0;
+        }
+        return *this;
+    }
+    void reserve(size_t nc) {
+        if (nc <= cap_) return;
+        T *nd = static_cast<T *>(::malloc(nc * sizeof(T)));
+        if (nd == nullptr) __builtin_trap();
+        ::memset(nd, 0, nc * sizeof(T));
+        for (size_t i = 0; i < size_; ++i) {
+            nd[i] = static_cast<T &&>(data_[i]);
+            data_[i].~T();
+        }
+        if (data_ != nullptr) ::free(data_);
+        data_ = nd;
+        cap_ = nc;
+    }
+    void resize(size_t n) {
+        if (n > cap_) reserve(n);
+        for (size_t i = size_; i < n; ++i) {
+            T def;
+            data_[i] = def;
+        }
+        for (size_t i = n; i < size_; ++i) {
+            data_[i].~T();
+        }
+        size_ = n;
+    }
+    void push_back(const T &val) {
+        if (size_ == cap_) reserve(cap_ == 0 ? 4 : cap_ * 2);
+        data_[size_] = val;
+        size_++;
+    }
+    void pop_back() {
+        if (size_ == 0) __builtin_trap();
+        size_--;
+        data_[size_].~T();
+    }
+    void clear() {
+        for (size_t i = 0; i < size_; ++i) {
+            data_[i].~T();
+        }
+        size_ = 0;
+    }
+    size_t size() const { return size_; }
+    size_t capacity() const { return cap_; }
+    bool empty() const { return size_ == 0; }
+    T *data() { return data_; }
+    const T *data() const { return data_; }
+    T *begin() { return data_; }
+    const T *begin() const { return data_; }
+    T *end() { return data_ + size_; }
+    const T *end() const { return data_ + size_; }
+    T &back() {
+        if (size_ == 0) __builtin_trap();
+        return data_[size_ - 1];
+    }
+    const T &back() const {
+        if (size_ == 0) __builtin_trap();
+        return data_[size_ - 1];
+    }
+    T &operator[](size_t i) {
+#ifdef __WASMICC_DEBUG__
+        if (i >= size_) __builtin_trap();
+#endif
+        return data_[i];
+    }
+    const T &operator[](size_t i) const {
+#ifdef __WASMICC_DEBUG__
+        if (i >= size_) __builtin_trap();
+#endif
+        return data_[i];
+    }
+    T &at(size_t i) {
+        if (i >= size_) __builtin_trap();
+        return data_[i];
+    }
+    const T &at(size_t i) const {
+        if (i >= size_) __builtin_trap();
+        return data_[i];
+    }
+};
+}
+#endif

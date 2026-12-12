@@ -1,0 +1,14 @@
+#ifndef WASMICC_CPP_CMATH
+#define WASMICC_CPP_CMATH
+extern "C" {
+#include <math.h>
+}
+namespace std {
+using ::fabs;
+using ::sqrt;
+using ::floor;
+using ::ceil;
+using ::sin;
+using ::cos;
+}
+#endif

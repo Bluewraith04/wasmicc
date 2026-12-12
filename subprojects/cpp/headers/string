@@ -1,0 +1,122 @@
+#ifndef WASMICC_CPP_STRING
+#define WASMICC_CPP_STRING
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+namespace std {
+class string {
+    char *data_;
+    size_t size_;
+    size_t cap_;
+    void ensure(size_t need) {
+        if (need <= cap_) return;
+        size_t nc = cap_ == 0 ? 16 : cap_ * 2;
+        if (nc < need) nc = need;
+        char *nd = static_cast<char *>(::malloc(nc));
+        if (nd == nullptr) __builtin_trap();
+        if (data_ != nullptr && size_ > 0) ::memcpy(nd, data_, size_);
+        nd[size_] = '\0';
+        if (data_ != nullptr) ::free(data_);
+        data_ = nd;
+        cap_ = nc;
+    }
+public:
+    string() : data_(nullptr), size_(0), cap_(0) { ensure(1); }
+    string(const char *s) : data_(nullptr), size_(0), cap_(0) {
+        size_t n = s != nullptr ? ::strlen(s) : 0;
+        ensure(n + 1);
+        if (n > 0) ::memcpy(data_, s, n);
+        size_ = n;
+        data_[size_] = '\0';
+    }
+    string(const string &o) : data_(nullptr), size_(0), cap_(0) {
+        ensure(o.size_ + 1);
+        if (o.size_ > 0) ::memcpy(data_, o.data_, o.size_);
+        size_ = o.size_;
+        data_[size_] = '\0';
+    }
+    string(string &&o) : data_(o.data_), size_(o.size_), cap_(o.cap_) {
+        o.data_ = nullptr;
+        o.size_ = 0;
+        o.cap_ = 0;
+    }
+    ~string() {
+        if (data_ != nullptr) ::free(data_);
+    }
+    string &operator=(const string &o) {
+        if (this != &o) {
+            ensure(o.size_ + 1);
+            if (o.size_ > 0) ::memcpy(data_, o.data_, o.size_);
+            size_ = o.size_;
+            data_[size_] = '\0';
+        }
+        return *this;
+    }
+    string &operator=(string &&o) {
+        if (this != &o) {
+            if (data_ != nullptr) ::free(data_);
+            data_ = o.data_;
+            size_ = o.size_;
+            cap_ = o.cap_;
+            o.data_ = nullptr;
+            o.size_ = 0;
+            o.cap_ = 0;
+        }
+        return *this;
+    }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    const char *c_str() const { return data_ != nullptr ? data_ : ""; }
+    const char *data() const { return c_str(); }
+    void clear() {
+        size_ = 0;
+        if (data_ != nullptr) data_[0] = '\0';
+    }
+    void push_back(char c) {
+        ensure(size_ + 2);
+        data_[size_++] = c;
+        data_[size_] = '\0';
+    }
+    string &operator+=(const char *s) {
+        size_t n = s != nullptr ? ::strlen(s) : 0;
+        ensure(size_ + n + 1);
+        if (n > 0) ::memcpy(data_ + size_, s, n);
+        size_ += n;
+        data_[size_] = '\0';
+        return *this;
+    }
+    string &operator+=(const string &o) { return (*this) += o.c_str(); }
+    string operator+(const char *s) const {
+        string r(*this);
+        r += s;
+        return r;
+    }
+    string operator+(const string &o) const {
+        string r(*this);
+        r += o;
+        return r;
+    }
+    bool operator==(const string &o) const {
+        return size_ == o.size_ && ::memcmp(c_str(), o.c_str(), size_) == 0;
+    }
+    char &operator[](size_t i) {
+#ifdef __WASMICC_DEBUG__
+        if (i >= size_) __builtin_trap();
+#endif
+        return data_[i];
+    }
+    const char &operator[](size_t i) const {
+#ifdef __WASMICC_DEBUG__
+        if (i >= size_) __builtin_trap();
+#endif
+        return data_[i];
+    }
+    char &at(size_t i) {
+        if (i >= size_) __builtin_trap();
+        return data_[i];
+    }
+    const char *begin() const { return c_str(); }
+    const char *end() const { return c_str() + size_; }
+};
+}
+#endif

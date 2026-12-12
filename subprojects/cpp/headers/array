@@ -1,0 +1,38 @@
+#ifndef WASMICC_CPP_ARRAY
+#define WASMICC_CPP_ARRAY
+#include <cstddef>
+namespace std {
+template <typename T, size_t N>
+struct array {
+    T elems[N];
+    size_t size() const { return N; }
+    bool empty() const { return N == 0; }
+    T *data() { return elems; }
+    const T *data() const { return elems; }
+    T *begin() { return elems; }
+    const T *begin() const { return elems; }
+    T *end() { return elems + N; }
+    const T *end() const { return elems + N; }
+    T &operator[](size_t i) {
+#ifdef __WASMICC_DEBUG__
+        if (i >= N) __builtin_trap();
+#endif
+        return elems[i];
+    }
+    const T &operator[](size_t i) const {
+#ifdef __WASMICC_DEBUG__
+        if (i >= N) __builtin_trap();
+#endif
+        return elems[i];
+    }
+    T &at(size_t i) {
+        if (i >= N) __builtin_trap();
+        return elems[i];
+    }
+    const T &at(size_t i) const {
+        if (i >= N) __builtin_trap();
+        return elems[i];
+    }
+};
+}
+#endif
