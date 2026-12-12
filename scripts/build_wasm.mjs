@@ -26,7 +26,7 @@ export function buildWasmCompiler() {
         ...collectCFiles(path.join(ROOT, "core")),
         ...collectCFiles(path.join(ROOT, "subprojects", "c")),
         ...collectCFiles(path.join(ROOT, "runtime", "libc", "src")),
-        path.join(ROOT, "tests", "selfhost_entry.c"),
+        path.join(ROOT, "platform", "embed", "wasm_embed.c"),
     ];
 
     const args = [

@@ -123,6 +123,7 @@ int sh_run_compile(const char *in_path, const char *out_path)
     const wasmicc_frontend *frontends[1];
     const char *argv[4];
 
+    memset(&host, 0, sizeof(host));
     host.write = sh_host_write;
     host.read_file = sh_host_read_file;
     host.write_file = sh_host_write_file;

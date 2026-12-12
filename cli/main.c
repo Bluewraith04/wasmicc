@@ -99,6 +99,7 @@ int main(int argc, char **argv)
     host.write = wasmicc_cli_write;
     host.read_file = wasmicc_cli_read_file;
     host.write_file = wasmicc_cli_write_file;
+    host.on_diag = NULL;
     host.user_data = &ctx;
 
     frontends[0] = wasmicc_c_frontend();

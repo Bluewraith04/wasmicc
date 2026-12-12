@@ -99,6 +99,138 @@ static const char *wasmicc_join_path(wasmicc_arena *arena, const char *dir, cons
     return out;
 }
 
+static void wasmicc_emit_structured_diags(
+    const wasmicc_host *host,
+    const wasmicc_source_mgr *src,
+    const wasmicc_diag_list *diags
+)
+{
+    size_t i;
+    size_t count;
+    if (host == NULL || host->on_diag == NULL || diags == NULL) {
+        return;
+    }
+    count = wasmicc_diag_count(diags);
+    for (i = 0u; i < count; ++i) {
+        const wasmicc_diag *d = wasmicc_diag_get(diags, i);
+        wasmicc_loc loc;
+        if (d == NULL) continue;
+        loc = wasmicc_source_locate(src, d->span);
+        host->on_diag(
+            host->user_data,
+            (int)d->severity,
+            loc.filename != NULL ? loc.filename : "<unknown>",
+            loc.line,
+            loc.col,
+            d->span.length,
+            d->message != NULL ? d->message : "",
+            d->fix
+        );
+    }
+}
+
+static int wasmicc_load_obj_file(
+    wasmicc_arena *arena,
+    const wasmicc_host *host,
+    const char *path,
+    wasmicc_link_input *link_inputs,
+    size_t *link_count
+)
+{
+    const char *obj_data = NULL;
+    size_t obj_len = 0u;
+    wasmicc_ir_module *obj_mod;
+    const char *obj_err = NULL;
+
+    if (host == NULL || host->read_file == NULL ||
+        host->read_file(host->user_data, path, &obj_data, &obj_len) != 0) {
+        return -1;
+    }
+    obj_mod = (wasmicc_ir_module *)wasmicc_arena_calloc(arena, 1u, sizeof(wasmicc_ir_module));
+    if (obj_mod == NULL ||
+        !wasmicc_obj_read(arena, (const uint8_t *)obj_data, obj_len, obj_mod, &obj_err)) {
+        wasmicc_write_str(host, 1, "wasmicc: error: ");
+        wasmicc_write_str(host, 1, path);
+        wasmicc_write_str(host, 1, ": ");
+        wasmicc_write_str(host, 1, obj_err != NULL ? obj_err : "invalid object file");
+        wasmicc_write_str(host, 1, "\n");
+        return -2;
+    }
+    if (*link_count < 192u) {
+        link_inputs[*link_count].filename = path;
+        link_inputs[*link_count].mod = obj_mod;
+        (*link_count)++;
+    }
+    return 0;
+}
+
+static int wasmicc_try_lib_index(
+    wasmicc_arena *arena,
+    const wasmicc_host *host,
+    const char *lib_dir,
+    const char *lname,
+    wasmicc_link_input *link_inputs,
+    size_t *link_count
+)
+{
+    const char *idx_path = wasmicc_join_path(arena, lib_dir, "index");
+    const char *idx_data = NULL;
+    size_t idx_len = 0u;
+    size_t lname_len = strlen(lname);
+    size_t pos = 0u;
+
+    if (idx_path == NULL || host == NULL || host->read_file == NULL ||
+        host->read_file(host->user_data, idx_path, &idx_data, &idx_len) != 0) {
+        return 0;
+    }
+    while (pos < idx_len) {
+        size_t line_start = pos;
+        size_t line_end;
+        size_t p;
+        while (pos < idx_len && idx_data[pos] != '\n') pos++;
+        line_end = pos;
+        if (pos < idx_len && idx_data[pos] == '\n') pos++;
+        while (line_start < line_end &&
+               (idx_data[line_start] == ' ' || idx_data[line_start] == '\t' || idx_data[line_start] == '\r')) {
+            line_start++;
+        }
+        if (line_start >= line_end || idx_data[line_start] == '#') continue;
+        if (line_end - line_start > lname_len &&
+            memcmp(idx_data + line_start, lname, lname_len) == 0 &&
+            idx_data[line_start + lname_len] == ':') {
+            p = line_start + lname_len + 1u;
+            while (p < line_end) {
+                size_t tok_start;
+                size_t tok_len;
+                char *entry;
+                const char *cand;
+                int rc;
+                while (p < line_end && (idx_data[p] == ' ' || idx_data[p] == '\t' || idx_data[p] == '\r')) p++;
+                if (p >= line_end) break;
+                tok_start = p;
+                while (p < line_end && idx_data[p] != ' ' && idx_data[p] != '\t' && idx_data[p] != '\r') p++;
+                tok_len = p - tok_start;
+                if (tok_len == 0u) continue;
+                entry = wasmicc_arena_strndup(arena, idx_data + tok_start, tok_len);
+                if (entry == NULL) return -1;
+                cand = (entry[0] == '/') ? entry : wasmicc_join_path(arena, lib_dir, entry);
+                if (cand == NULL) return -1;
+                rc = wasmicc_load_obj_file(arena, host, cand, link_inputs, link_count);
+                if (rc != 0) {
+                    if (rc == -1) {
+                        wasmicc_write_str(host, 1, "wasmicc: error: cannot read object file '");
+                        wasmicc_write_str(host, 1, cand);
+                        wasmicc_write_str(host, 1, "'\n");
+                    }
+                    return -1;
+                }
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int wasmicc_driver_run(
     const wasmicc_host *host,
     const wasmicc_frontend *const *frontends,
@@ -281,6 +413,13 @@ int wasmicc_driver_run(
         if (lib_dir_count < 64u) {
             lib_dirs[lib_dir_count++] = wasmicc_join_path(&arena, sysroot, "lib");
         }
+    } else {
+        if (inc_count < 64u) {
+            inc_dirs[inc_count++] = "/wasmicc/include";
+        }
+        if (lib_dir_count < 64u) {
+            lib_dirs[lib_dir_count++] = "/wasmicc/lib";
+        }
     }
 
     /* Normalize -D name=value strings in arena. */
@@ -381,6 +520,7 @@ int wasmicc_driver_run(
             if (host != NULL && host->write != NULL) {
                 wasmicc_diag_format_all(&src, &diags, host->write, host->user_data);
             }
+            wasmicc_emit_structured_diags(host, &src, &diags);
             if (!ok || wasmicc_diag_error_count(&diags) > 0u) {
                 wasmicc_arena_destroy(&arena);
                 return 1;
@@ -414,41 +554,56 @@ int wasmicc_driver_run(
         return 0;
     }
 
-    /* Resolve -l<name> object files from -L / sysroot lib dirs. */
+    /* Resolve -l<name> object files from -L / sysroot lib dirs (index first, then lib<name>.o / <name>.o). */
     for (i = 0; i < (int)lib_count && link_count < 192u; ++i) {
         const char *lname = lib_names[i];
         size_t d;
         int found = 0;
         for (d = 0u; d < lib_dir_count && !found; ++d) {
-            size_t llen = strlen(lname);
-            char *fname1 = (char *)wasmicc_arena_alloc(&arena, llen + 6u);
-            const char *cand;
-            const char *obj_data = NULL;
-            size_t obj_len = 0u;
-            if (fname1 == NULL) continue;
-            memcpy(fname1, "lib", 3u);
-            memcpy(fname1 + 3u, lname, llen);
-            memcpy(fname1 + 3u + llen, ".o", 3u);
-            cand = wasmicc_join_path(&arena, lib_dirs[d], fname1);
-            if (cand != NULL && host != NULL && host->read_file != NULL &&
-                host->read_file(host->user_data, cand, &obj_data, &obj_len) == 0) {
-                wasmicc_ir_module *obj_mod = (wasmicc_ir_module *)wasmicc_arena_calloc(
-                    &arena, 1u, sizeof(wasmicc_ir_module));
-                const char *obj_err = NULL;
-                if (obj_mod == NULL ||
-                    !wasmicc_obj_read(&arena, (const uint8_t *)obj_data, obj_len, obj_mod, &obj_err)) {
-                    wasmicc_write_str(host, 1, "wasmicc: error: ");
-                    wasmicc_write_str(host, 1, cand);
-                    wasmicc_write_str(host, 1, ": ");
-                    wasmicc_write_str(host, 1, obj_err != NULL ? obj_err : "invalid object file");
-                    wasmicc_write_str(host, 1, "\n");
-                    wasmicc_arena_destroy(&arena);
-                    return 1;
-                }
-                link_inputs[link_count].filename = cand;
-                link_inputs[link_count].mod = obj_mod;
-                link_count++;
+            int idx_rc = wasmicc_try_lib_index(&arena, host, lib_dirs[d], lname, link_inputs, &link_count);
+            if (idx_rc < 0) {
+                wasmicc_arena_destroy(&arena);
+                return 1;
+            }
+            if (idx_rc > 0) {
                 found = 1;
+                break;
+            }
+            {
+                size_t llen = strlen(lname);
+                char *fname1 = (char *)wasmicc_arena_alloc(&arena, llen + 6u);
+                const char *cand;
+                int rc;
+                if (fname1 == NULL) continue;
+                memcpy(fname1, "lib", 3u);
+                memcpy(fname1 + 3u, lname, llen);
+                memcpy(fname1 + 3u + llen, ".o", 3u);
+                cand = wasmicc_join_path(&arena, lib_dirs[d], fname1);
+                if (cand != NULL) {
+                    rc = wasmicc_load_obj_file(&arena, host, cand, link_inputs, &link_count);
+                    if (rc == -2) {
+                        wasmicc_arena_destroy(&arena);
+                        return 1;
+                    }
+                    if (rc == 0) {
+                        found = 1;
+                        break;
+                    }
+                }
+                memcpy(fname1, lname, llen);
+                memcpy(fname1 + llen, ".o", 3u);
+                cand = wasmicc_join_path(&arena, lib_dirs[d], fname1);
+                if (cand != NULL) {
+                    rc = wasmicc_load_obj_file(&arena, host, cand, link_inputs, &link_count);
+                    if (rc == -2) {
+                        wasmicc_arena_destroy(&arena);
+                        return 1;
+                    }
+                    if (rc == 0) {
+                        found = 1;
+                        break;
+                    }
+                }
             }
         }
         if (!found) {

@@ -14,10 +14,22 @@
 #define WASMICC_VERSION_PATCH 0
 #define WASMICC_VERSION_STRING "0.1.0"
 
+typedef void (*wasmicc_diag_cb)(
+    void *user_data,
+    int severity,
+    const char *file,
+    uint32_t line,
+    uint32_t col,
+    uint32_t length,
+    const char *message,
+    const char *fix
+);
+
 typedef struct wasmicc_host {
     void (*write)(void *user_data, int is_error, const char *text, size_t len);
     int (*read_file)(void *user_data, const char *path, const char **out_data, size_t *out_len);
     int (*write_file)(void *user_data, const char *path, const uint8_t *data, size_t len);
+    wasmicc_diag_cb on_diag;
     void *user_data;
 } wasmicc_host;
 
