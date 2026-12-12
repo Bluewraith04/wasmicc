@@ -1,6 +1,9 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "driver/driver.h"
 #include "c_frontend.h"
+#if WASMICC_WITH_CPP
+#include "cpp_frontend.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,7 +95,11 @@ int main(int argc, char **argv)
 {
     wasmicc_cli_ctx ctx;
     wasmicc_host host;
+#if WASMICC_WITH_CPP
+    const wasmicc_frontend *frontends[2];
+#else
     const wasmicc_frontend *frontends[1];
+#endif
     int rc;
 
     ctx.bufs = NULL;
@@ -103,6 +110,9 @@ int main(int argc, char **argv)
     host.user_data = &ctx;
 
     frontends[0] = wasmicc_c_frontend();
+#if WASMICC_WITH_CPP
+    frontends[1] = wasmicc_cpp_frontend();
+#endif
 
     rc = wasmicc_driver_run(
         &host,

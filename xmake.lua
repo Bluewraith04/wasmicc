@@ -125,3 +125,25 @@ target("wasmicc_fuzz")
         end
     end)
 target_end()
+
+target("wasmicc_cpp")
+    set_kind("static")
+    add_deps("wasmicc_core")
+    add_includedirs("subprojects/cpp", {public = true})
+    add_files("subprojects/cpp/*.c")
+target_end()
+
+target("wasmicc++")
+    set_kind("binary")
+    add_deps("wasmicc_core", "wasmicc_c", "wasmicc_cpp")
+    add_files("cli/*.c")
+    add_defines("WASMICC_WITH_CPP=1")
+    on_load(function (target)
+        ---@diagnostic disable-next-line: undefined-field
+        local tc = target:toolchain("zigcc")
+        if tc then
+            ---@diagnostic disable-next-line: redundant-parameter
+            target:set("toolset", "ld", tc:config("toolset_cc"))
+        end
+    end)
+target_end()

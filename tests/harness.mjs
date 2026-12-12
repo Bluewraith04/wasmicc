@@ -19,12 +19,14 @@ import { runHostAbiTests } from "./host_abi_tests.mjs";
 import { runEnvTests } from "./env_tests.mjs";
 import { runPackSysrootTests } from "./pack_sysroot_tests.mjs";
 import { runGuardrailChecks } from "../scripts/check_guardrails.mjs";
+import { runCppTests } from "./cpp_tests.mjs";
 
 const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "build", "test_out");
 const WASMICC = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc.exe");
+const WASMICCPP = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc++.exe");
 const FEATURES = "mvp,sign-extension,saturating-float-to-int,bulk-memory,mutable-global";
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -193,6 +195,7 @@ await runHostAbiTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runEnvTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runPackSysrootTests({ OUT_DIR, FEATURES, fail });
 await runGuardrailChecks({ fail });
+await runCppTests({ WASMICC, WASMICCPP, OUT_DIR, FEATURES, fail });
 const perfRes = await runPerfBench({ WASMICC, OUT_DIR, fail });
 if (!perfRes || perfRes.geomean > 5.0) {
     fail(`NFR-PERF-05 failed: geomean=${perfRes ? perfRes.geomean.toFixed(2) : "null"} > 5.00x`);
