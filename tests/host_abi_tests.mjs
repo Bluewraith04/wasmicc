@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
     WASMICC_HOST_ABI_VERSION,
-    createWasmiccHost,
+    wasmiccCreateHost,
     validateModuleImports,
 } from "../platform/host_abi/wasmicc_host.mjs";
 
@@ -93,7 +93,7 @@ int run_all(void) {
 
     // 1. Run in browser shim
     let stdoutText = "";
-    const browserHost = createWasmiccHost({
+    const browserHost = wasmiccCreateHost({
         onStdout: (s) => { stdoutText += s; },
         onStderr: () => {},
     });
@@ -157,7 +157,7 @@ int run_all(void) {
 
     // 4. LIB-HOST-07: Fuzz all host shim functions with 5,000 adversarial calls
     const fuzzMem = new WebAssembly.Memory({ initial: 1 });
-    const fuzzHost = createWasmiccHost({ memory: fuzzMem, onStdout: () => {}, onStderr: () => {} });
+    const fuzzHost = wasmiccCreateHost({ memory: fuzzMem, onStdout: () => {}, onStderr: () => {} });
     const fns = [];
     for (const grp of ["wasmicc_gfx", "wasmicc_input", "wasmicc_audio", "wasmicc_sys", "env"]) {
         for (const [name, fn] of Object.entries(fuzzHost.importObject[grp])) {

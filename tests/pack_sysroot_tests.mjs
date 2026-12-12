@@ -4,11 +4,11 @@ import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { buildPacks } from "../scripts/build_packs.mjs";
 import {
-    createWasmiccCompiler,
+    wasmiccCreateCompiler,
     exportStandaloneHtml,
     verifyPack,
 } from "../platform/embed/wasmicc_embed.mjs";
-import { createWasmiccHost } from "../platform/host_abi/wasmicc_host.mjs";
+import { wasmiccCreateHost } from "../platform/host_abi/wasmicc_host.mjs";
 
 export async function runPackSysrootTests({ OUT_DIR, FEATURES, fail }) {
     const ROOT = process.cwd();
@@ -66,7 +66,7 @@ export async function runPackSysrootTests({ OUT_DIR, FEATURES, fail }) {
         throw new Error(`unexpected fetch in offline mode: ${url}`);
     };
 
-    const compiler = await createWasmiccCompiler({
+    const compiler = await wasmiccCreateCompiler({
         wasmBytes,
         manifest,
         packs: { libc: libcPack, env: envPack },
@@ -182,7 +182,7 @@ int sysroot_run(void) {
             fail(`LIB-LAY-08 sysroot_app validate failed:\n${val.stderr}`);
         } else {
             let outTxt = "";
-            const host = createWasmiccHost({ onStdout: (s) => { outTxt += s; } });
+            const host = wasmiccCreateHost({ onStdout: (s) => { outTxt += s; } });
             const { instance } = await WebAssembly.instantiate(fs.readFileSync(sysW), host.importObject);
             host.bindMemory(instance.exports.memory);
             const rc = instance.exports.sysroot_run();

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createWasmiccHost, validateModuleImports } from "./wasmicc_host.mjs";
+import { wasmiccCreateHost, validateModuleImports } from "./wasmicc_host.mjs";
 
 function parseArgs(argv) {
     let kvPath = ".wasmicc_kv.json";
@@ -69,7 +69,7 @@ async function main() {
         process.exit(1);
     }
 
-    const host = createWasmiccHost({
+    const host = wasmiccCreateHost({
         kvStore: loadDiskKv(kvPath),
         onStdout: (s) => process.stdout.write(s),
         onStderr: (s) => process.stderr.write(s),

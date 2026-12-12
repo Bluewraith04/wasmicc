@@ -207,7 +207,7 @@ self.onmessage = async (e) => {
     };
 }
 
-export async function createWasmiccCompiler(options = {}) {
+export async function wasmiccCreateCompiler(options = {}) {
     const fetchFn = options.fetchImpl || globalThis.fetch;
     let wasmBytes = options.wasmBytes ? new Uint8Array(options.wasmBytes) : null;
     if (!wasmBytes) {

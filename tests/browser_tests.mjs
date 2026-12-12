@@ -54,10 +54,10 @@ async function main() {
 
         // 1. Web Worker compile + libc + wasm_gfx + canvas + structured diags + wasm_js
         const res = await page.evaluate(async () => {
-            const { createWasmiccCompiler } = await import("/platform/embed/wasmicc_embed.mjs");
-            const { createWasmiccHost, createJsMemoryHelpers, validateModuleImports } = await import("/platform/host_abi/wasmicc_host.mjs");
+            const { wasmiccCreateCompiler } = await import("/platform/embed/wasmicc_embed.mjs");
+            const { wasmiccCreateHost, createJsMemoryHelpers, validateModuleImports } = await import("/platform/host_abi/wasmicc_host.mjs");
 
-            const compiler = await createWasmiccCompiler({
+            const compiler = await wasmiccCreateCompiler({
                 wasmUrl: "/build/dist/wasmicc.wasm",
                 manifestUrl: "/build/dist/packs/manifest.json",
                 useWorker: true,
@@ -86,7 +86,7 @@ int draw(void) {
             validateModuleImports(mod, { allowJs: false });
             const canvas = document.getElementById("cv");
             let stdout = "";
-            const host = createWasmiccHost({
+            const host = wasmiccCreateHost({
                 canvas,
                 onStdout: (s) => { stdout += s; },
             });
@@ -119,7 +119,7 @@ int run_js(void) {
             validateModuleImports(modJs, { allowJs: true });
             let helpers = null;
             let seenStr = "";
-            const jsHost = createWasmiccHost({
+            const jsHost = wasmiccCreateHost({
                 jsImports: {
                     page_cb(ptr, len) {
                         seenStr = helpers.readUtf8(ptr, len);

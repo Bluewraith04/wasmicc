@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import {
     createJsMemoryHelpers,
-    createWasmiccHost,
+    wasmiccCreateHost,
     validateModuleImports,
 } from "../platform/host_abi/wasmicc_host.mjs";
 
@@ -120,7 +120,7 @@ int run(void) {
             }
             const mod = await WebAssembly.compile(fs.readFileSync(wp));
             validateModuleImports(mod, { allowJs: false, extensions: [] });
-            const host = createWasmiccHost();
+            const host = wasmiccCreateHost();
             const inst = await WebAssembly.instantiate(mod, host.importObject);
             host.bindMemory(inst.exports.memory);
             const got = inst.exports.run();
@@ -156,7 +156,7 @@ int greet(void) {
         validateModuleImports(mod, { allowJs: true });
         let memHelpers = null;
         let seenText = "";
-        const host = createWasmiccHost({
+        const host = wasmiccCreateHost({
             jsImports: {
                 js_upper_sum(ptr, len) {
                     seenText = memHelpers.readUtf8(ptr, len);

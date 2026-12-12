@@ -48,7 +48,7 @@ function rgbaCss(rgba) {
     return `rgba(${r},${g},${b},${(a / 255).toFixed(4)})`;
 }
 
-export function createWasmiccHost(options = {}) {
+export function wasmiccCreateHost(options = {}) {
     let memory = options.memory || null;
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
