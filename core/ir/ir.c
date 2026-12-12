@@ -389,6 +389,26 @@ void wasmicc_ir_emit_call_indirect(wasmicc_ir_module *mod, wasmicc_ir_func *fn, 
     wasmicc_ir_emit_u32(mod, fn, WASMICC_OP_CALL_INDIRECT, sig_idx);
 }
 
+void wasmicc_ir_emit_simd16(wasmicc_ir_module *mod, wasmicc_ir_func *fn, uint16_t sub_opcode, const uint8_t bytes[16])
+{
+    wasmicc_ir_op op;
+    uint8_t *copy;
+    if (mod == NULL || mod->arena == NULL || bytes == NULL) {
+        return;
+    }
+    copy = (uint8_t *)wasmicc_arena_alloc(mod->arena, 18u);
+    if (copy == NULL) {
+        return;
+    }
+    copy[0] = (uint8_t)(sub_opcode & 0xffu);
+    copy[1] = (uint8_t)((sub_opcode >> 8u) & 0xffu);
+    memcpy(copy + 2, bytes, 16u);
+    memset(&op, 0, sizeof(op));
+    op.kind = WASMICC_OP_SIMD_CONST16;
+    op.imm.simd16 = copy;
+    wasmicc_ir_push_op(mod, fn, op);
+}
+
 uint32_t wasmicc_ir_add_table_func(wasmicc_ir_module *mod, uint32_t func_idx)
 {
     size_t i;

@@ -155,6 +155,17 @@ export function buildPacks() {
         throw new Error(`stl pack gz=${stlPack.gzBytes.length} B > 80 KB`);
     }
 
+    // simd pack (on-demand, LIB-SIMD-01, LIB-NFR-SIZE-06 <= 16 KB gz)
+    const simdDir = path.join(ROOT, "runtime", "simd");
+    const simdPack = makePack("simd", "on-demand", {
+        "/wasmicc/include/wasm_simd.h": fs.readFileSync(path.join(simdDir, "wasm_simd.h"), "utf8"),
+        "/wasmicc/include/wasm_simd128.h": fs.readFileSync(path.join(simdDir, "wasm_simd128.h"), "utf8"),
+    });
+    fs.writeFileSync(path.join(PACKS_DIR, "simd.pack.json"), simdPack.jsonBytes);
+    if (simdPack.gzBytes.length > 16 * 1024) {
+        throw new Error(`simd pack gz=${simdPack.gzBytes.length} B > 16 KB`);
+    }
+
     // Manifest
     const manifest = {
         formatVersion: WASMICC_PACK_FORMAT_VERSION,
@@ -211,6 +222,16 @@ export function buildPacks() {
                 sha256: stlPack.sha256,
                 rawBytes: stlPack.jsonBytes.length,
                 gzBytes: stlPack.gzBytes.length,
+            },
+            simd: {
+                name: "simd",
+                url: "packs/simd.pack.json",
+                tier: "on-demand",
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: simdPack.sha256,
+                rawBytes: simdPack.jsonBytes.length,
+                gzBytes: simdPack.gzBytes.length,
             },
         },
     };

@@ -129,6 +129,7 @@ static uint8_t encode_valtype(wasmicc_ir_vtype ty)
     case WASMICC_IR_I64: return 0x7eu;
     case WASMICC_IR_F32: return 0x7du;
     case WASMICC_IR_F64: return 0x7cu;
+    case WASMICC_IR_V128: return 0x7bu;
     default:             return 0x40u;
     }
 }
@@ -512,6 +513,36 @@ static void emit_func_body(
             break;
         case WASMICC_OP_UNREACHABLE:
             buf_u8(&code, 0x00u);
+            break;
+        case WASMICC_OP_SIMD_OP:
+            buf_u8(&code, 0xfdu);
+            buf_uleb128(&code, op->imm.u32);
+            break;
+        case WASMICC_OP_SIMD_MEM:
+            buf_u8(&code, 0xfdu);
+            buf_uleb128(&code, op->imm.u32 & 0xffffu);
+            buf_u8(&code, (uint8_t)((op->imm.u32 >> 16u) & 0xffu));
+            buf_u8(&code, 0u);
+            break;
+        case WASMICC_OP_SIMD_LANE:
+            buf_u8(&code, 0xfdu);
+            buf_uleb128(&code, op->imm.u32 & 0xffffu);
+            buf_u8(&code, (uint8_t)((op->imm.u32 >> 16u) & 0xffu));
+            break;
+        case WASMICC_OP_SIMD_MEM_LANE:
+            buf_u8(&code, 0xfdu);
+            buf_uleb128(&code, op->imm.u32 & 0xffffu);
+            buf_u8(&code, (uint8_t)((op->imm.u32 >> 16u) & 0xfu));
+            buf_u8(&code, 0u);
+            buf_u8(&code, (uint8_t)((op->imm.u32 >> 20u) & 0xffu));
+            break;
+        case WASMICC_OP_SIMD_CONST16:
+            if (op->imm.simd16 != NULL) {
+                uint32_t sub = (uint32_t)op->imm.simd16[0] | ((uint32_t)op->imm.simd16[1] << 8u);
+                buf_u8(&code, 0xfdu);
+                buf_uleb128(&code, sub);
+                buf_bytes(&code, op->imm.simd16 + 2, 16u);
+            }
             break;
         default:
             break;

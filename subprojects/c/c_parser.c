@@ -1343,6 +1343,131 @@ static size_t lit_prefix_len(const char *s, size_t len, unsigned char quote, int
 
 static wasmicc_c_expr *parse_unary(wasmicc_c_parser *p);
 
+static int parse_simd_const_u32(wasmicc_c_parser *p, uint32_t *out, const char *err_msg)
+{
+    wasmicc_c_expr *e = parse_assign(p);
+    int64_t v = 0;
+    if (!eval_const_expr(e, &v)) {
+        error_at(p, e->span, err_msg, NULL);
+        *out = 0u;
+        return 0;
+    }
+    *out = (uint32_t)v;
+    return 1;
+}
+
+static wasmicc_c_expr *parse_simd_builtin(wasmicc_c_parser *p, const wasmicc_tok *t)
+{
+    const char *k = t->text + 15;
+    wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_SIMD, t->span);
+    uint32_t op = 0u, al = 0u, lane = 0u;
+    advance(p);
+    expect_punct(p, WASMICC_CPUNCT_LPAREN, "expected '('", "insert '('");
+    if (strcmp(k, "const") == 0 || strcmp(k, "shuffle") == 0) {
+        uint8_t *b16 = (uint8_t *)wasmicc_arena_alloc(p->arena, 16u);
+        size_t i;
+        int is_shuf = (k[0] == 's');
+        e->as.simd.kind = is_shuf ? WASMICC_CSIMD_SHUFFLE : WASMICC_CSIMD_CONST16;
+        e->as.simd.sub_op = is_shuf ? 0x0du : 0x0cu;
+        if (is_shuf) {
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.b = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+        }
+        for (i = 0u; i < 16u; ++i) {
+            uint32_t v = 0u;
+            if (i > 0u) expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            parse_simd_const_u32(p, &v, is_shuf
+                ? "shuffle lane index must be a constant integer in 0..31"
+                : "SIMD constant byte must be a constant integer");
+            if (is_shuf && v >= 32u) {
+                error_at(p, t->span, "shuffle lane index must be in 0..31", NULL);
+            }
+            if (b16 != NULL) b16[i] = (uint8_t)(v & 0xffu);
+        }
+        e->as.simd.bytes16 = b16;
+        e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+    } else {
+        parse_simd_const_u32(p, &op, "SIMD opcode must be constant");
+        e->as.simd.sub_op = (uint16_t)op;
+        expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+        if (strcmp(k, "u") == 0 || strcmp(k, "u_i32") == 0) {
+            e->as.simd.kind = WASMICC_CSIMD_UNARY;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            e->type = wasmicc_c_type_prim(k[1] == '_' ? WASMICC_CTYPE_INT : WASMICC_CTYPE_V128);
+        } else if (strcmp(k, "b") == 0 || strcmp(k, "shift") == 0) {
+            e->as.simd.kind = (k[0] == 's') ? WASMICC_CSIMD_SHIFT : WASMICC_CSIMD_BINARY;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.b = decay_array(p, parse_assign(p));
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+        } else if (strcmp(k, "t") == 0) {
+            e->as.simd.kind = WASMICC_CSIMD_TERNARY;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.b = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.c = decay_array(p, parse_assign(p));
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+        } else if (strncmp(k, "splat_", 6) == 0) {
+            e->as.simd.kind = WASMICC_CSIMD_SPLAT;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+        } else if (strncmp(k, "extract_", 8) == 0) {
+            const char *rt = k + 8;
+            e->as.simd.kind = WASMICC_CSIMD_EXTRACT;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            parse_simd_const_u32(p, &lane, "lane index must be a constant integer");
+            e->as.simd.lane = (uint8_t)lane;
+            e->type = wasmicc_c_type_prim(
+                strcmp(rt, "i64") == 0 ? WASMICC_CTYPE_LLONG :
+                strcmp(rt, "f32") == 0 ? WASMICC_CTYPE_FLOAT :
+                strcmp(rt, "f64") == 0 ? WASMICC_CTYPE_DOUBLE : WASMICC_CTYPE_INT);
+        } else if (strncmp(k, "replace_", 8) == 0) {
+            e->as.simd.kind = WASMICC_CSIMD_REPLACE;
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            parse_simd_const_u32(p, &lane, "lane index must be a constant integer");
+            e->as.simd.lane = (uint8_t)lane;
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.b = decay_array(p, parse_assign(p));
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+        } else if (strcmp(k, "load") == 0 || strcmp(k, "store") == 0) {
+            int is_st = (k[0] == 's');
+            e->as.simd.kind = is_st ? WASMICC_CSIMD_STORE : WASMICC_CSIMD_LOAD;
+            parse_simd_const_u32(p, &al, "align must be constant");
+            e->as.simd.align_log2 = (uint8_t)al;
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            if (is_st) {
+                expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+                e->as.simd.b = decay_array(p, parse_assign(p));
+            }
+            e->type = wasmicc_c_type_prim(is_st ? WASMICC_CTYPE_VOID : WASMICC_CTYPE_V128);
+        } else if (strcmp(k, "load_lane") == 0 || strcmp(k, "store_lane") == 0) {
+            int is_st = (k[0] == 's');
+            e->as.simd.kind = is_st ? WASMICC_CSIMD_STORE_LANE : WASMICC_CSIMD_LOAD_LANE;
+            parse_simd_const_u32(p, &al, "align must be constant");
+            e->as.simd.align_log2 = (uint8_t)al;
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.a = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            e->as.simd.b = decay_array(p, parse_assign(p));
+            expect_punct(p, WASMICC_CPUNCT_COMMA, "expected ','", "insert ','");
+            parse_simd_const_u32(p, &lane, "lane index must be a constant integer");
+            e->as.simd.lane = (uint8_t)lane;
+            e->type = wasmicc_c_type_prim(is_st ? WASMICC_CTYPE_VOID : WASMICC_CTYPE_V128);
+        } else {
+            error_at_tok(p, t, "unknown SIMD builtin", NULL);
+            e->type = wasmicc_c_type_prim(WASMICC_CTYPE_V128);
+        }
+    }
+    expect_punct(p, WASMICC_CPUNCT_RPAREN, "expected ')'", "insert ')'");
+    return e;
+}
+
 static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
 {
     const wasmicc_tok *t = peek(p);
@@ -1617,6 +1742,9 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
             e->type = wasmicc_c_type_prim(WASMICC_CTYPE_VOID);
             return e;
         }
+        if (strncmp(t->text, "__wasmicc_simd_", 15) == 0) {
+            return parse_simd_builtin(p, t);
+        }
         if (strcmp(t->text, "__func__") == 0) {
             wasmicc_c_expr *e = alloc_expr(p, WASMICC_CEXPR_STR_LIT, t->span);
             const char *fn = p->cur_func_name != NULL ? p->cur_func_name : "";
@@ -1711,6 +1839,9 @@ static wasmicc_c_expr *parse_postfix(wasmicc_c_parser *p)
             ix->as.index_op.index = idx;
             if (e->type != NULL && e->type->kind == WASMICC_CTYPE_PTR) {
                 ix->type = e->type->pointee;
+            } else if (e->type != NULL && e->type->kind == WASMICC_CTYPE_V128) {
+                error_at(p, t->span, "cannot subscript v128 value; use wasm_i32x4_extract_lane", NULL);
+                ix->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
             } else {
                 error_at(p, t->span, "subscripted value is not an array or pointer", NULL);
                 ix->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
@@ -1829,6 +1960,16 @@ static wasmicc_c_expr *parse_unary(wasmicc_c_parser *p)
         default:                   e->as.unary.op = WASMICC_CUNOP_PRE_DEC; break;
         }
         e->as.unary.operand = op;
+        if (op->type != NULL && op->type->kind == WASMICC_CTYPE_V128) {
+            const char *fn = (t->subkind == WASMICC_CPUNCT_TILDE) ? "wasm_v128_not" :
+                             (t->subkind == WASMICC_CPUNCT_MINUS) ? "wasm_i32x4_neg" :
+                             "wasm_v128_any_true";
+            error_at(p, t->span,
+                t->subkind == WASMICC_CPUNCT_TILDE ? "cannot apply '~' to v128; use wasm_v128_not" :
+                t->subkind == WASMICC_CPUNCT_MINUS ? "cannot apply '-' to v128; use wasm_i32x4_neg" :
+                "invalid unary operator on v128; use wasm_v128_any_true", NULL);
+            (void)fn;
+        }
         e->type = (t->subkind == WASMICC_CPUNCT_BANG) ? wasmicc_c_type_prim(WASMICC_CTYPE_INT) : op->type;
         return e;
     }
@@ -1900,6 +2041,28 @@ static wasmicc_c_expr *parse_binop(wasmicc_c_parser *p, int min_prec)
         be->as.binary.op = op;
         be->as.binary.lhs = lhs;
         be->as.binary.rhs = rhs;
+        if ((lhs->type != NULL && lhs->type->kind == WASMICC_CTYPE_V128) ||
+            (rhs->type != NULL && rhs->type->kind == WASMICC_CTYPE_V128)) {
+            const char *msg = "operator not supported on v128; use wasm_i32x4_add";
+            switch (op) {
+            case WASMICC_CBIN_SUB: msg = "operator '-' not supported on v128; use wasm_i32x4_sub"; break;
+            case WASMICC_CBIN_MUL: msg = "operator '*' not supported on v128; use wasm_i32x4_mul"; break;
+            case WASMICC_CBIN_DIV: msg = "operator '/' not supported on v128; use wasm_f32x4_div"; break;
+            case WASMICC_CBIN_BITAND: msg = "operator '&' not supported on v128; use wasm_v128_and"; break;
+            case WASMICC_CBIN_BITOR: msg = "operator '|' not supported on v128; use wasm_v128_or"; break;
+            case WASMICC_CBIN_BITXOR: msg = "operator '^' not supported on v128; use wasm_v128_xor"; break;
+            case WASMICC_CBIN_SHL: msg = "operator '<<' not supported on v128; use wasm_i32x4_shl"; break;
+            case WASMICC_CBIN_SHR: msg = "operator '>>' not supported on v128; use wasm_i32x4_shr"; break;
+            case WASMICC_CBIN_EQ: msg = "operator '==' not supported on v128; use wasm_i32x4_eq"; break;
+            case WASMICC_CBIN_NE: msg = "operator '!=' not supported on v128; use wasm_i32x4_ne"; break;
+            case WASMICC_CBIN_LT: msg = "operator '<' not supported on v128; use wasm_i32x4_lt"; break;
+            case WASMICC_CBIN_LE: msg = "operator '<=' not supported on v128; use wasm_i32x4_le"; break;
+            case WASMICC_CBIN_GT: msg = "operator '>' not supported on v128; use wasm_i32x4_gt"; break;
+            case WASMICC_CBIN_GE: msg = "operator '>=' not supported on v128; use wasm_i32x4_ge"; break;
+            default: break;
+            }
+            error_at(p, t->span, msg, NULL);
+        }
         if ((op >= WASMICC_CBIN_LT && op <= WASMICC_CBIN_NE) ||
             op == WASMICC_CBIN_LOGAND || op == WASMICC_CBIN_LOGOR) {
             be->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
@@ -2955,6 +3118,15 @@ int wasmicc_c_parse(
             &p,
             "__builtin_va_list",
             wasmicc_c_type_ptr(arena, wasmicc_c_type_prim(WASMICC_CTYPE_CHAR)),
+            WASMICC_CSYM_TYPEDEF,
+            0,
+            0,
+            zspan
+        );
+        insert_sym(
+            &p,
+            "__v128_t",
+            wasmicc_c_type_prim(WASMICC_CTYPE_V128),
             WASMICC_CSYM_TYPEDEF,
             0,
             0,

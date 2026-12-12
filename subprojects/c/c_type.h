@@ -27,7 +27,8 @@ typedef enum wasmicc_c_type_kind {
     WASMICC_CTYPE_ARRAY,
     WASMICC_CTYPE_STRUCT,
     WASMICC_CTYPE_UNION,
-    WASMICC_CTYPE_FUNC
+    WASMICC_CTYPE_FUNC,
+    WASMICC_CTYPE_V128
 } wasmicc_c_type_kind;
 
 typedef struct wasmicc_c_field {

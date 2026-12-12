@@ -305,3 +305,12 @@ export function exportStandaloneHtml({ title = "wasmicc app", wasmBytes, entry =
 </body>
 </html>`;
 }
+
+export function formatV128Debug(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const dv = new DataView(u8.buffer, u8.byteOffset, 16);
+    return {
+        bytes: Array.from(u8.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")),
+        i32x4: [dv.getInt32(0, true), dv.getInt32(4, true), dv.getInt32(8, true), dv.getInt32(12, true)],
+    };
+}

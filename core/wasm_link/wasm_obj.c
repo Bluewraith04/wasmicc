@@ -232,6 +232,14 @@ int wasmicc_obj_write(
                 for (k = 0u; k < op->imm.br_table.target_count; ++k) {
                     obuf_u32(&b, op->imm.br_table.targets[k]);
                 }
+            } else if (op->kind == WASMICC_OP_SIMD_CONST16) {
+                if (op->imm.simd16 != NULL) {
+                    obuf_bytes(&b, op->imm.simd16, 18u);
+                } else {
+                    uint8_t zeros[18];
+                    memset(zeros, 0, sizeof(zeros));
+                    obuf_bytes(&b, zeros, 18u);
+                }
             } else {
                 uint64_t raw = 0u;
                 memcpy(&raw, &op->imm, sizeof(uint64_t));
@@ -397,6 +405,18 @@ int wasmicc_obj_read(
                     }
                 }
                 wasmicc_ir_emit_br_table(out_mod, fn, tgts, tcnt, dflt);
+            } else if (kind == WASMICC_OP_SIMD_CONST16) {
+                uint8_t raw18[18];
+                uint32_t k;
+                for (k = 0u; k < 18u; ++k) {
+                    raw18[k] = rdr_u8(&r);
+                }
+                wasmicc_ir_emit_simd16(
+                    out_mod,
+                    fn,
+                    (uint16_t)((uint16_t)raw18[0] | ((uint16_t)raw18[1] << 8u)),
+                    raw18 + 2
+                );
             } else {
                 uint64_t raw = rdr_u64(&r);
                 wasmicc_ir_op op;

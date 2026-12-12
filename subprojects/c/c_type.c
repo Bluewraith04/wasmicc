@@ -26,6 +26,7 @@ static const wasmicc_c_type wasmicc_prim_llong  = PRIM_TYPE(WASMICC_CTYPE_LLONG,
 static const wasmicc_c_type wasmicc_prim_ullong = PRIM_TYPE(WASMICC_CTYPE_ULLONG, 8u, 8u);
 static const wasmicc_c_type wasmicc_prim_float  = PRIM_TYPE(WASMICC_CTYPE_FLOAT,  4u, 4u);
 static const wasmicc_c_type wasmicc_prim_double = PRIM_TYPE(WASMICC_CTYPE_DOUBLE, 8u, 8u);
+static const wasmicc_c_type wasmicc_prim_v128   = PRIM_TYPE(WASMICC_CTYPE_V128,   16u, 16u);
 
 const wasmicc_c_type *wasmicc_c_type_prim(wasmicc_c_type_kind kind)
 {
@@ -44,6 +45,7 @@ const wasmicc_c_type *wasmicc_c_type_prim(wasmicc_c_type_kind kind)
     case WASMICC_CTYPE_ULLONG: return &wasmicc_prim_ullong;
     case WASMICC_CTYPE_FLOAT:  return &wasmicc_prim_float;
     case WASMICC_CTYPE_DOUBLE: return &wasmicc_prim_double;
+    case WASMICC_CTYPE_V128:   return &wasmicc_prim_v128;
     default:                   return &wasmicc_prim_int;
     }
 }

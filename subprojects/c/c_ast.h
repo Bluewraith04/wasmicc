@@ -62,7 +62,8 @@ typedef enum wasmicc_c_expr_kind {
     WASMICC_CEXPR_BUILTIN_MEM_GROW,
     WASMICC_CEXPR_BUILTIN_MEM_COPY,
     WASMICC_CEXPR_BUILTIN_MEM_FILL,
-    WASMICC_CEXPR_BUILTIN_TRAP
+    WASMICC_CEXPR_BUILTIN_TRAP,
+    WASMICC_CEXPR_SIMD
 } wasmicc_c_expr_kind;
 
 typedef struct wasmicc_c_init_item {
@@ -117,6 +118,22 @@ typedef enum wasmicc_c_binop {
     WASMICC_CBIN_OR_ASSIGN,
     WASMICC_CBIN_COMMA
 } wasmicc_c_binop;
+
+typedef enum wasmicc_c_simd_kind {
+    WASMICC_CSIMD_UNARY = 0,
+    WASMICC_CSIMD_BINARY,
+    WASMICC_CSIMD_TERNARY,
+    WASMICC_CSIMD_SPLAT,
+    WASMICC_CSIMD_SHIFT,
+    WASMICC_CSIMD_EXTRACT,
+    WASMICC_CSIMD_REPLACE,
+    WASMICC_CSIMD_LOAD,
+    WASMICC_CSIMD_STORE,
+    WASMICC_CSIMD_LOAD_LANE,
+    WASMICC_CSIMD_STORE_LANE,
+    WASMICC_CSIMD_CONST16,
+    WASMICC_CSIMD_SHUFFLE
+} wasmicc_c_simd_kind;
 
 struct wasmicc_c_expr {
     wasmicc_c_expr_kind kind;
@@ -190,6 +207,16 @@ struct wasmicc_c_expr {
             wasmicc_c_expr *src;
             wasmicc_c_expr *len;
         } mem_op;
+        struct {
+            wasmicc_c_simd_kind kind;
+            uint16_t sub_op;
+            uint8_t align_log2;
+            uint8_t lane;
+            wasmicc_c_expr *a;
+            wasmicc_c_expr *b;
+            wasmicc_c_expr *c;
+            const uint8_t *bytes16;
+        } simd;
     } as;
 };
 

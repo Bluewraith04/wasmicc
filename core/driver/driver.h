@@ -52,6 +52,7 @@ typedef struct wasmicc_compile_req {
     const char *std_name;
     int debug_info;
     int trap_signed_overflow;
+    int simd128;
     int preprocess_only;
     wasmicc_write_fn write_fn;
     void *write_user_data;

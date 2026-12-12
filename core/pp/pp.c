@@ -1754,7 +1754,23 @@ static int wasmicc_pp_process_file_internal(
                     }
                 } else if (wasmicc_tok_is_ident_str(dir, "error")) {
                     if (pp->diags != NULL) {
-                        wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, dir->span, "#error directive", NULL);
+                        char ebuf[256];
+                        const char *prefix = "#error directive: ";
+                        size_t plen = 18u;
+                        size_t pos = plen, k;
+                        memcpy(ebuf, prefix, plen);
+                        for (k = 0u; k < rest_count && pos + 2u < sizeof(ebuf); ++k) {
+                            size_t tl = rest[k].text_len;
+                            if (k > 0u && pos + 1u < sizeof(ebuf)) ebuf[pos++] = ' ';
+                            if (pos + tl >= sizeof(ebuf)) tl = sizeof(ebuf) - 1u - pos;
+                            if (tl > 0u && rest[k].text != NULL) {
+                                memcpy(ebuf + pos, rest[k].text, tl);
+                                pos += tl;
+                            }
+                        }
+                        ebuf[pos] = '\0';
+                        wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, dir->span,
+                            pos > plen ? ebuf : "#error directive", NULL);
                     }
                 }
                 /* #line and unknown pragmas ignored for now. */

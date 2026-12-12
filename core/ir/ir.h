@@ -11,7 +11,8 @@ typedef enum wasmicc_ir_vtype {
     WASMICC_IR_I32,
     WASMICC_IR_I64,
     WASMICC_IR_F32,
-    WASMICC_IR_F64
+    WASMICC_IR_F64,
+    WASMICC_IR_V128
 } wasmicc_ir_vtype;
 
 typedef enum wasmicc_ir_op_kind {
@@ -161,7 +162,13 @@ typedef enum wasmicc_ir_op_kind {
     WASMICC_OP_MEMORY_GROW,
     WASMICC_OP_DATA_END,
     WASMICC_OP_HEAP_BASE,
-    WASMICC_OP_UNREACHABLE
+    WASMICC_OP_UNREACHABLE,
+
+    WASMICC_OP_SIMD_OP,
+    WASMICC_OP_SIMD_MEM,
+    WASMICC_OP_SIMD_LANE,
+    WASMICC_OP_SIMD_MEM_LANE,
+    WASMICC_OP_SIMD_CONST16
 } wasmicc_ir_op_kind;
 
 typedef struct wasmicc_ir_br_table {
@@ -186,6 +193,7 @@ typedef struct wasmicc_ir_op {
         double f64;
         wasmicc_ir_vtype block_type;
         wasmicc_ir_br_table br_table;
+        const uint8_t *simd16;
     } imm;
 } wasmicc_ir_op;
 
@@ -365,6 +373,7 @@ void wasmicc_ir_emit_br_table(
     uint32_t default_target
 );
 void wasmicc_ir_emit_call_indirect(wasmicc_ir_module *mod, wasmicc_ir_func *fn, uint32_t sig_idx);
+void wasmicc_ir_emit_simd16(wasmicc_ir_module *mod, wasmicc_ir_func *fn, uint16_t sub_opcode, const uint8_t bytes[16]);
 
 uint32_t wasmicc_ir_add_table_func(wasmicc_ir_module *mod, uint32_t func_idx);
 uint32_t wasmicc_ir_add_indirect_sig(

@@ -29,6 +29,9 @@ static int wasmicc_c_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_mo
     opts.std_name = req->std_name;
     opts.debug_info = req->debug_info;
     wasmicc_pp_init(&pp, req->arena, req->src, req->diags, &opts);
+    if (req->simd128) {
+        wasmicc_pp_define(&pp, "__wasm_simd128__", "1");
+    }
 
     for (i = 0u; i < req->define_count; ++i) {
         wasmicc_pp_define(&pp, req->defines[i].name, req->defines[i].value);
