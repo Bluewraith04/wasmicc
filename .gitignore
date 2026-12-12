@@ -12,3 +12,5 @@ compile_commands.json
 *.ilk
 *.wasm
 tests/fixtures/c-testsuite/
+AGENTS.md
+tests/browser_deps/
