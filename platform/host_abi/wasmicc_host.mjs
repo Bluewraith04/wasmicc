@@ -445,3 +445,44 @@ export function createWasmiccHost(options = {}) {
         pushEvent,
     };
 }
+
+export function createJsMemoryHelpers(memory, allocFn = null, freeFn = null) {
+    const dec = new TextDecoder();
+    const enc = new TextEncoder();
+    const valid = (ptr, len) => (
+        memory instanceof WebAssembly.Memory &&
+        Number.isInteger(ptr) && Number.isInteger(len) &&
+        ptr >= 0 && len >= 0 &&
+        ptr <= memory.buffer.byteLength &&
+        len <= memory.buffer.byteLength - ptr
+    );
+    return {
+        readUtf8(ptr, len) {
+            const p = ptr >>> 0, l = len | 0;
+            if (!valid(p, l)) return "";
+            return dec.decode(new Uint8Array(memory.buffer, p, l));
+        },
+        readBytes(ptr, len) {
+            const p = ptr >>> 0, l = len | 0;
+            if (!valid(p, l)) return new Uint8Array(0);
+            return new Uint8Array(memory.buffer.slice(p, p + l));
+        },
+        writeBytes(bytes) {
+            if (typeof allocFn !== "function" || !(bytes instanceof Uint8Array)) {
+                return { ptr: 0, len: 0 };
+            }
+            const ptr = allocFn(bytes.length > 0 ? bytes.length : 1) >>> 0;
+            if (!valid(ptr, bytes.length)) return { ptr: 0, len: 0 };
+            if (bytes.length > 0) {
+                new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
+            }
+            return { ptr, len: bytes.length };
+        },
+        writeUtf8(str) {
+            return this.writeBytes(enc.encode(String(str ?? "")));
+        },
+        free(ptr) {
+            if (typeof freeFn === "function" && ptr) freeFn(ptr);
+        },
+    };
+}

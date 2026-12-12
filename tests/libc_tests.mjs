@@ -6,9 +6,8 @@ import { spawnSync } from "node:child_process";
 export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
     const ROOT = process.cwd();
     const libcInc = path.join(ROOT, "runtime", "libc", "include");
-    const envInc = path.join(ROOT, "runtime", "env", "include");
+    const envInc = path.join(ROOT, "runtime", "env");
     const libcSrcDir = path.join(ROOT, "runtime", "libc", "src");
-    const envSrcDir = path.join(ROOT, "runtime", "env", "src");
     const outDir = path.join(OUT_DIR, "libc_tests");
     fs.mkdirSync(outDir, { recursive: true });
 
@@ -20,7 +19,6 @@ export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
         path.join(libcSrcDir, "math.c"),
         path.join(libcSrcDir, "stdio.c"),
         path.join(libcSrcDir, "misc.c"),
-        path.join(envSrcDir, "wasm_mem.c"),
     ];
 
     const objs = [];

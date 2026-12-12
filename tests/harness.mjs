@@ -16,6 +16,7 @@ import { runPerfBench } from "./perf_bench.mjs";
 import { buildWasmCompiler } from "../scripts/build_wasm.mjs";
 import { runEmbedTests } from "./embed_tests.mjs";
 import { runHostAbiTests } from "./host_abi_tests.mjs";
+import { runEnvTests } from "./env_tests.mjs";
 
 const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
@@ -187,6 +188,7 @@ try {
 }
 await runEmbedTests({ WASMICC, OUT_DIR, FEATURES, fail });
 await runHostAbiTests({ WASMICC, OUT_DIR, FEATURES, fail });
+await runEnvTests({ WASMICC, OUT_DIR, FEATURES, fail });
 const perfRes = await runPerfBench({ WASMICC, OUT_DIR, fail });
 if (!perfRes || perfRes.geomean > 5.0) {
     fail(`NFR-PERF-05 failed: geomean=${perfRes ? perfRes.geomean.toFixed(2) : "null"} > 5.00x`);
