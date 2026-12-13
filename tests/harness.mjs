@@ -188,6 +188,74 @@ try {
     if (wasmRes.gzBytes > 120 * 1024) {
         fail(`wasmicc.wasm gz size ${wasmRes.gzBytes} exceeds 120 KB`);
     }
+
+    // 3b. In-memory compile latency, throughput, and instantiation benchmarks (NFR-PERF-01..04)
+    const { wasmiccCreateCompiler } = await import("../platform/embed/wasmicc_embed.mjs");
+    const compilerBytes = fs.readFileSync(wasmRes.path);
+    const tInst0 = performance.now();
+    const memCompiler = await wasmiccCreateCompiler({ wasmBytes: compilerBytes });
+    const instMs = performance.now() - tInst0;
+
+    // Warm up once, then 10x 300-line in-memory compile
+    await memCompiler.compile({ files: { "/bench_300.c": lines300 }, args: ["-o", "/bench_300.wasm", "/bench_300.c"] });
+    const memTimes = [];
+    for (let i = 0; i < 10; i++) {
+        const t0 = performance.now();
+        const r = await memCompiler.compile({ files: { "/bench_300.c": lines300 }, args: ["-o", "/bench_300.wasm", "/bench_300.c"] });
+        memTimes.push(performance.now() - t0);
+        if (!r.ok) fail(`NFR-PERF-01 in-memory compile failed: ${r.stderr}`);
+    }
+    memTimes.sort((a, b) => a - b);
+    const memMedianMs = memTimes[Math.floor(memTimes.length / 2)];
+
+    // Sustained throughput (~2100 lines)
+    let bigLines = "#include <stdint.h>\n#include <wasmicc.h>\n";
+    for (let i = 0; i < 520; i++) {
+        bigLines += `static int32_t bfn_${i}(int32_t x) {\n    int32_t y = x + ${i};\n    return y * 2 - ${i};\n}\n`;
+    }
+    bigLines += "WASMICC_EXPORT(\"entry\") int32_t entry(void) { return bfn_0(1); }\n";
+    const bigLineCount = bigLines.split("\n").length - 1;
+    const tBig0 = performance.now();
+    const bigRes = await memCompiler.compile({ files: { "/big.c": bigLines }, args: ["-o", "/big.wasm", "/big.c"] });
+    const bigMs = performance.now() - tBig0;
+    if (!bigRes.ok) fail(`NFR-PERF-03 compile failed: ${bigRes.stderr}`);
+    const linesPerSec = bigLineCount / (bigMs / 1000);
+
+    // stb_image.h single-header compile (< 100 ms)
+    const stbPath = path.join(ROOT, "tests", "fixtures", "stb_image.h");
+    let stbMs = null;
+    if (fs.existsSync(stbPath)) {
+        const libcIncDir = path.join(ROOT, "runtime", "libc", "include");
+        const stbFiles = {
+            "/stb_image.h": fs.readFileSync(stbPath, "utf8"),
+            "/stb_bench.c":
+                "#define STB_IMAGE_IMPLEMENTATION\n" +
+                "#define STBI_NO_STDIO\n" +
+                "#define STBI_NO_THREAD_LOCALS\n" +
+                "#include \"/stb_image.h\"\n" +
+                "int main(void) { return 0; }\n",
+        };
+        for (const h of fs.readdirSync(libcIncDir)) {
+            const hp = path.join(libcIncDir, h);
+            if (fs.statSync(hp).isFile()) {
+                stbFiles[`/wasmicc/include/${h}`] = fs.readFileSync(hp, "utf8");
+            }
+        }
+        const tStb0 = performance.now();
+        const stbRes = await memCompiler.compile({
+            files: stbFiles,
+            args: ["-I", "/wasmicc/include", "-I", "/", "-c", "-o", "/stb.o", "/stb_bench.c"],
+        });
+        stbMs = performance.now() - tStb0;
+        if (!stbRes.ok) fail(`NFR-PERF-02 stb_image compile failed: ${stbRes.stderr}`);
+    }
+    memCompiler.terminate();
+
+    console.log(
+        `[perf-compile] inst=${instMs.toFixed(2)}ms (<50), 300L=${memMedianMs.toFixed(2)}ms (<10), ` +
+        `throughput=${Math.round(linesPerSec)} lines/s (>=100000), ` +
+        `stb_image=${stbMs !== null ? stbMs.toFixed(2) + "ms" : "n/a"} (<100)`
+    );
 } catch (err) {
     fail(`buildWasmCompiler failed: ${err && err.message ? err.message : String(err)}`);
 }
