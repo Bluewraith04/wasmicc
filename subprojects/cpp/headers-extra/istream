@@ -1,0 +1,66 @@
+#ifndef WASMICC_CPP_ISTREAM
+#define WASMICC_CPP_ISTREAM
+#include <cstddef>
+#include <string>
+namespace std {
+class istream {
+protected:
+    const char *src_;
+    size_t len_;
+    size_t pos_;
+    bool eof_;
+    bool fail_;
+    void skip_ws() {
+        while (pos_ < len_ && (src_[pos_] == ' ' || src_[pos_] == '\t' ||
+                               src_[pos_] == '\n' || src_[pos_] == '\r')) {
+            ++pos_;
+        }
+        if (pos_ >= len_) eof_ = true;
+    }
+public:
+    explicit istream(const char *s = nullptr, size_t n = 0)
+        : src_(s), len_(n), pos_(0), eof_(s == nullptr || n == 0), fail_(false) {}
+    bool eof() const { return eof_; }
+    bool fail() const { return fail_; }
+    explicit operator bool() const { return !fail_; }
+    istream &operator>>(string &out) {
+        out.clear();
+        skip_ws();
+        if (pos_ >= len_) { fail_ = true; return *this; }
+        while (pos_ < len_ && src_[pos_] != ' ' && src_[pos_] != '\t' &&
+               src_[pos_] != '\n' && src_[pos_] != '\r') {
+            out.push_back(src_[pos_++]);
+        }
+        if (pos_ >= len_) eof_ = true;
+        return *this;
+    }
+    istream &operator>>(int &out) {
+        skip_ws();
+        if (pos_ >= len_) { fail_ = true; return *this; }
+        bool neg = false;
+        if (src_[pos_] == '-') { neg = true; ++pos_; }
+        else if (src_[pos_] == '+') { ++pos_; }
+        if (pos_ >= len_ || src_[pos_] < '0' || src_[pos_] > '9') {
+            fail_ = true;
+            return *this;
+        }
+        int acc = 0;
+        while (pos_ < len_ && src_[pos_] >= '0' && src_[pos_] <= '9') {
+            acc = acc * 10 + static_cast<int>(src_[pos_++] - '0');
+        }
+        out = neg ? -acc : acc;
+        if (pos_ >= len_) eof_ = true;
+        return *this;
+    }
+};
+
+inline bool getline(istream &is, string &line) {
+    line.clear();
+    if (is.eof() || is.fail()) return false;
+    string tok;
+    if (!(is >> tok)) return false;
+    line = tok;
+    return true;
+}
+}
+#endif

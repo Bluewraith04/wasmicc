@@ -1,0 +1,25 @@
+#ifndef WASMICC_CPP_FSTREAM
+#define WASMICC_CPP_FSTREAM
+#include <istream>
+#include <ostream>
+#include <string>
+namespace std {
+class ofstream : public ostream {
+    bool open_;
+public:
+    ofstream() : ostream(-1, nullptr), open_(false) {}
+    explicit ofstream(const char *) : ostream(-1, nullptr), open_(false) {}
+    bool is_open() const { return open_; }
+    void close() { open_ = false; }
+};
+
+class ifstream : public istream {
+    bool open_;
+public:
+    ifstream() : istream(nullptr, 0), open_(false) {}
+    explicit ifstream(const char *) : istream(nullptr, 0), open_(false) {}
+    bool is_open() const { return open_; }
+    void close() { open_ = false; }
+};
+}
+#endif

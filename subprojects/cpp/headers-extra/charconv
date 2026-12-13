@@ -1,0 +1,93 @@
+#ifndef WASMICC_CPP_CHARCONV
+#define WASMICC_CPP_CHARCONV
+#include <cstddef>
+#include <cstdint>
+namespace std {
+enum class errc { ok = 0, invalid_argument = 22, value_too_large = 75 };
+
+struct to_chars_result {
+    char *ptr;
+    errc ec;
+};
+
+struct from_chars_result {
+    const char *ptr;
+    errc ec;
+};
+
+inline to_chars_result _make_to_res(char *ptr, errc ec) {
+    to_chars_result r;
+    r.ptr = ptr;
+    r.ec = ec;
+    return r;
+}
+
+inline from_chars_result _make_from_res(const char *ptr, errc ec) {
+    from_chars_result r;
+    r.ptr = ptr;
+    r.ec = ec;
+    return r;
+}
+
+inline errc to_chars_ec(char *first, char *last, int value, char **out_ptr, int base = 10) {
+    if (base < 2 || base > 36) { if (out_ptr) *out_ptr = last; return errc::invalid_argument; }
+    if (first >= last) { if (out_ptr) *out_ptr = last; return errc::value_too_large; }
+    bool neg = value < 0;
+    uint32_t u = neg ? static_cast<uint32_t>(-value) : static_cast<uint32_t>(value);
+    char tmp[64];
+    int n = 0;
+    if (u == 0u) tmp[n++] = '0';
+    while (u > 0u) {
+        uint32_t d = u % static_cast<uint32_t>(base);
+        int di = static_cast<int>(d);
+        tmp[n++] = static_cast<char>(di < 10 ? ('0' + di) : ('a' + (di - 10)));
+        u /= static_cast<uint32_t>(base);
+    }
+    int need = n + (neg ? 1 : 0);
+    if (last - first < need) { if (out_ptr) *out_ptr = last; return errc::value_too_large; }
+    char *p = first;
+    if (neg) { *p = '-'; p = p + 1; }
+    for (int i = n - 1; i >= 0; --i) { *p = tmp[i]; p = p + 1; }
+    if (out_ptr) *out_ptr = p;
+    return errc::ok;
+}
+
+inline errc from_chars_ec(const char *first, const char *last, int *value, const char **out_ptr, int base = 10) {
+    if (base < 2 || base > 36) { if (out_ptr) *out_ptr = first; return errc::invalid_argument; }
+    const char *p = first;
+    bool neg = false;
+    if (p < last && *p == '-') { neg = true; ++p; }
+    int acc = 0;
+    bool has_digit = false;
+    while (p < last) {
+        char c = *p;
+        int d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'z') d = 10 + (c - 'a');
+        else if (c >= 'A' && c <= 'Z') d = 10 + (c - 'A');
+        if (d < 0 || d >= base) break;
+        acc = acc * base + d;
+        has_digit = true;
+        ++p;
+    }
+    if (!has_digit) { if (out_ptr) *out_ptr = first; return errc::invalid_argument; }
+    if (value) *value = neg ? -acc : acc;
+    if (out_ptr) *out_ptr = p;
+    return errc::ok;
+}
+
+inline to_chars_result to_chars(char *first, char *last, int value, int base = 10) {
+    char *p = last;
+    errc ec = to_chars_ec(first, last, value, &p, base);
+    return _make_to_res(p, ec);
+}
+
+inline from_chars_result from_chars(const char *first, const char *last, int &value, int base = 10) {
+    const char *p = first;
+    int tmp = 0;
+    errc ec = from_chars_ec(first, last, &tmp, &p, base);
+    if (ec == errc::ok) value = tmp;
+    return _make_from_res(p, ec);
+}
+}
+#endif

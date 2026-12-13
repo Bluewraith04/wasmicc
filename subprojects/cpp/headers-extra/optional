@@ -1,0 +1,43 @@
+#ifndef WASMICC_CPP_OPTIONAL
+#define WASMICC_CPP_OPTIONAL
+#include <utility>
+namespace std {
+struct nullopt_t {};
+static const nullopt_t nullopt;
+
+template <typename T>
+class optional {
+    T val_;
+    bool has_;
+public:
+    optional() : val_(), has_(false) {}
+    optional(nullopt_t) : val_(), has_(false) {}
+    optional(const T &v) : val_(v), has_(true) {}
+    optional(const optional &o) : val_(o.val_), has_(o.has_) {}
+    ~optional() { has_ = false; }
+    optional &operator=(nullopt_t) { reset(); return *this; }
+    optional &operator=(const T &v) {
+        val_ = v;
+        has_ = true;
+        return *this;
+    }
+    optional &operator=(const optional &o) {
+        if (this != &o) {
+            val_ = o.val_;
+            has_ = o.has_;
+        }
+        return *this;
+    }
+    bool has_value() const { return has_; }
+    explicit operator bool() const { return has_; }
+    T &value() { if (!has_) __builtin_trap(); return val_; }
+    const T &value() const { if (!has_) __builtin_trap(); return val_; }
+    T &operator*() { return val_; }
+    const T &operator*() const { return val_; }
+    T *operator->() { return &val_; }
+    const T *operator->() const { return &val_; }
+    T value_or(const T &fallback) const { return has_ ? val_ : fallback; }
+    void reset() { has_ = false; }
+};
+}
+#endif

@@ -1,0 +1,80 @@
+#ifndef WASMICC_CPP_LIST
+#define WASMICC_CPP_LIST
+#include <cstddef>
+#include <cstdlib>
+namespace std {
+template <typename T>
+struct _list_node {
+    T val;
+    _list_node<T> *prev;
+    _list_node<T> *next;
+};
+
+template <typename T>
+class list {
+    _list_node<T> *head_;
+    _list_node<T> *tail_;
+    size_t size_;
+    _list_node<T> *alloc_node(const T &v) {
+        _list_node<T> *n = static_cast<_list_node<T> *>(::malloc(sizeof(_list_node<T>)));
+        if (n == nullptr) __builtin_trap();
+        n->val = v;
+        n->prev = nullptr;
+        n->next = nullptr;
+        return n;
+    }
+public:
+    list() : head_(nullptr), tail_(nullptr), size_(0) {}
+    ~list() { clear(); }
+    void clear() {
+        _list_node<T> *cur = head_;
+        while (cur) {
+            _list_node<T> *nx = cur->next;
+            ::free(cur);
+            cur = nx;
+        }
+        head_ = nullptr;
+        tail_ = nullptr;
+        size_ = 0;
+    }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    T &front() { return head_->val; }
+    T &back() { return tail_->val; }
+    void push_back(const T &v) {
+        _list_node<T> *n = alloc_node(v);
+        n->prev = tail_;
+        if (tail_) tail_->next = n;
+        else head_ = n;
+        tail_ = n;
+        ++size_;
+    }
+    void push_front(const T &v) {
+        _list_node<T> *n = alloc_node(v);
+        n->next = head_;
+        if (head_) head_->prev = n;
+        else tail_ = n;
+        head_ = n;
+        ++size_;
+    }
+    void pop_back() {
+        if (!tail_) return;
+        _list_node<T> *p = tail_;
+        tail_ = p->prev;
+        if (tail_) tail_->next = nullptr;
+        else head_ = nullptr;
+        ::free(p);
+        --size_;
+    }
+    void pop_front() {
+        if (!head_) return;
+        _list_node<T> *p = head_;
+        head_ = p->next;
+        if (head_) head_->prev = nullptr;
+        else tail_ = nullptr;
+        ::free(p);
+        --size_;
+    }
+};
+}
+#endif

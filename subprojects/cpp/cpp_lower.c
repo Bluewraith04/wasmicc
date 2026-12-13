@@ -562,24 +562,28 @@ static void lower_expr(cpp_lower_ctx *ctx, const wasmicc_cpp_expr *e)
         }
         lower_expr(ctx, e->as.binary.lhs);
         lower_expr(ctx, e->as.binary.rhs);
-        switch (op) {
-        case WASMICC_CPPBIN_ADD:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_ADD); break;
-        case WASMICC_CPPBIN_SUB:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SUB); break;
-        case WASMICC_CPPBIN_MUL:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_MUL); break;
-        case WASMICC_CPPBIN_DIV:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_DIV_S); break;
-        case WASMICC_CPPBIN_MOD:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_REM_S); break;
-        case WASMICC_CPPBIN_SHL:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SHL); break;
-        case WASMICC_CPPBIN_SHR:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SHR_S); break;
-        case WASMICC_CPPBIN_BITAND: wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_AND); break;
-        case WASMICC_CPPBIN_BITXOR: wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_XOR); break;
-        case WASMICC_CPPBIN_BITOR:  wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_OR); break;
-        case WASMICC_CPPBIN_EQ:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_EQ); break;
-        case WASMICC_CPPBIN_NE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_NE); break;
-        case WASMICC_CPPBIN_LT:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_LT_S); break;
-        case WASMICC_CPPBIN_LE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_LE_S); break;
-        case WASMICC_CPPBIN_GT:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_GT_S); break;
-        case WASMICC_CPPBIN_GE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_GE_S); break;
-        default: break;
+        {
+            int is_f64 = (e->as.binary.lhs != NULL &&
+                          type_to_ir(e->as.binary.lhs->type) == WASMICC_IR_F64);
+            switch (op) {
+            case WASMICC_CPPBIN_ADD:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_ADD : WASMICC_OP_I32_ADD); break;
+            case WASMICC_CPPBIN_SUB:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_SUB : WASMICC_OP_I32_SUB); break;
+            case WASMICC_CPPBIN_MUL:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_MUL : WASMICC_OP_I32_MUL); break;
+            case WASMICC_CPPBIN_DIV:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_DIV : WASMICC_OP_I32_DIV_S); break;
+            case WASMICC_CPPBIN_MOD:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_REM_S); break;
+            case WASMICC_CPPBIN_SHL:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SHL); break;
+            case WASMICC_CPPBIN_SHR:    wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_SHR_S); break;
+            case WASMICC_CPPBIN_BITAND: wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_AND); break;
+            case WASMICC_CPPBIN_BITXOR: wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_XOR); break;
+            case WASMICC_CPPBIN_BITOR:  wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_I32_OR); break;
+            case WASMICC_CPPBIN_EQ:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_EQ : WASMICC_OP_I32_EQ); break;
+            case WASMICC_CPPBIN_NE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_NE : WASMICC_OP_I32_NE); break;
+            case WASMICC_CPPBIN_LT:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_LT : WASMICC_OP_I32_LT_S); break;
+            case WASMICC_CPPBIN_LE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_LE : WASMICC_OP_I32_LE_S); break;
+            case WASMICC_CPPBIN_GT:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_GT : WASMICC_OP_I32_GT_S); break;
+            case WASMICC_CPPBIN_GE:     wasmicc_ir_emit(ctx->mod, ctx->cur_fn, is_f64 ? WASMICC_OP_F64_GE : WASMICC_OP_I32_GE_S); break;
+            default: break;
+            }
         }
         break;
     }

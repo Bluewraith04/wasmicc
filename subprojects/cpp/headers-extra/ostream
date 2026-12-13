@@ -1,0 +1,196 @@
+#ifndef WASMICC_CPP_OSTREAM
+#define WASMICC_CPP_OSTREAM
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
+
+extern "C" {
+int wasmicc_write_fd(int fd, const void *buf, size_t len);
+}
+
+namespace std {
+struct _setw_t { int w; };
+struct _setprec_t { int p; };
+
+class ostream {
+protected:
+    int fd_;
+    string *buf_;
+    int width_;
+    int prec_;
+    int base_;
+    bool boolalpha_;
+    void ensure_init() {
+        if (base_ == 0) {
+            base_ = 10;
+            prec_ = 6;
+            if (fd_ == 0 && buf_ == nullptr) fd_ = 1;
+        }
+    }
+    void emit_raw(const char *s, size_t n) {
+        ensure_init();
+        if (buf_ != nullptr) {
+            for (size_t i = 0; i < n; ++i) buf_->push_back(s[i]);
+        } else if (fd_ >= 0 && n > 0) {
+            wasmicc_write_fd(fd_, s, n);
+        }
+    }
+    void emit_padded(const char *s, size_t n) {
+        if (width_ > 0 && static_cast<size_t>(width_) > n) {
+            size_t pad = static_cast<size_t>(width_) - n;
+            for (size_t i = 0; i < pad; ++i) emit_raw(" ", 1);
+        }
+        width_ = 0;
+        emit_raw(s, n);
+    }
+public:
+    explicit ostream(int fd = 1, string *buf = nullptr)
+        : fd_(fd), buf_(buf), width_(0), prec_(6), base_(10), boolalpha_(false) {}
+    void _set_width(int w) { width_ = w; }
+    void _set_precision(int p) { prec_ = p; }
+    void _set_base(int b) { base_ = b; }
+    void _set_boolalpha(bool b) { boolalpha_ = b; }
+    ostream &put(char c) { emit_raw(&c, 1); return *this; }
+    ostream &write(const char *s, size_t n) { emit_raw(s, n); return *this; }
+    ostream &flush() { return *this; }
+    ostream &operator<<(ostream &(*fn)(ostream &)) { return fn(*this); }
+    ostream &operator<<(_setw_t m) { width_ = m.w; return *this; }
+    ostream &operator<<(_setprec_t m) { prec_ = m.p; return *this; }
+    ostream &operator<<(char c) { emit_padded(&c, 1); return *this; }
+    ostream &operator<<(const char *s) {
+        if (!s) s = "(null)";
+        emit_padded(s, ::strlen(s));
+        return *this;
+    }
+    ostream &operator<<(const string &s) {
+        emit_padded(s.c_str(), s.size());
+        return *this;
+    }
+    ostream &operator<<(string_view sv) {
+        emit_padded(sv.data() ? sv.data() : "", sv.size());
+        return *this;
+    }
+    ostream &operator<<(bool v) {
+        if (boolalpha_) return *this << (v ? "true" : "false");
+        return *this << (v ? 1 : 0);
+    }
+    ostream &operator<<(long long v) {
+        ensure_init();
+        char tmp[64];
+        int n = 0;
+        bool neg = (v < 0LL && base_ == 10);
+        uint64_t u = neg ? static_cast<uint64_t>(0LL - v) : static_cast<uint64_t>(v);
+        if (u == 0ULL) tmp[n++] = '0';
+        uint64_t b = static_cast<uint64_t>(base_);
+        while (u > 0ULL) {
+            uint64_t d = u % b;
+            int di = static_cast<int>(d);
+            tmp[n++] = static_cast<char>(di < 10 ? ('0' + di) : ('a' + (di - 10)));
+            u /= b;
+        }
+        char out[66];
+        int pos = 0;
+        if (neg) out[pos++] = '-';
+        for (int i = n - 1; i >= 0; --i) out[pos++] = tmp[i];
+        emit_padded(&out[0], static_cast<size_t>(pos));
+        return *this;
+    }
+    ostream &operator<<(int v) {
+        ensure_init();
+        char tmp[32];
+        int n = 0;
+        bool neg = (v < 0 && base_ == 10);
+        uint32_t u = neg ? static_cast<uint32_t>(-v) : static_cast<uint32_t>(v);
+        if (u == 0u) tmp[n++] = '0';
+        uint32_t b = static_cast<uint32_t>(base_);
+        while (u > 0u) {
+            uint32_t d = u % b;
+            int di = static_cast<int>(d);
+            tmp[n++] = static_cast<char>(di < 10 ? ('0' + di) : ('a' + (di - 10)));
+            u /= b;
+        }
+        char out[34];
+        int pos = 0;
+        if (neg) out[pos++] = '-';
+        for (int i = n - 1; i >= 0; --i) out[pos++] = tmp[i];
+        emit_padded(&out[0], static_cast<size_t>(pos));
+        return *this;
+    }
+    ostream &operator<<(long v) { return *this << static_cast<int>(v); }
+    ostream &operator<<(unsigned long long v) {
+        char tmp[64];
+        int n = 0;
+        if (v == 0ULL) tmp[n++] = '0';
+        uint64_t b = static_cast<uint64_t>(base_);
+        while (v > 0ULL) {
+            uint64_t d = v % b;
+            int di = static_cast<int>(d);
+            tmp[n++] = static_cast<char>(di < 10 ? ('0' + di) : ('a' + (di - 10)));
+            v /= b;
+        }
+        char out[64];
+        int pos = 0;
+        for (int i = n - 1; i >= 0; --i) out[pos++] = tmp[i];
+        emit_padded(&out[0], static_cast<size_t>(pos));
+        return *this;
+    }
+    ostream &operator<<(unsigned int v) {
+        char tmp[32];
+        int n = 0;
+        if (v == 0u) tmp[n++] = '0';
+        uint32_t b = static_cast<uint32_t>(base_);
+        while (v > 0u) {
+            uint32_t d = v % b;
+            int di = static_cast<int>(d);
+            tmp[n++] = static_cast<char>(di < 10 ? ('0' + di) : ('a' + (di - 10)));
+            v /= b;
+        }
+        char out[32];
+        int pos = 0;
+        for (int i = n - 1; i >= 0; --i) out[pos++] = tmp[i];
+        emit_padded(&out[0], static_cast<size_t>(pos));
+        return *this;
+    }
+    ostream &operator<<(unsigned long v) { return *this << static_cast<unsigned int>(v); }
+    ostream &operator<<(double v) {
+        char out[96];
+        int pos = 0;
+        if (v < 0.0) { out[pos++] = '-'; v = -v; }
+        long long ip = static_cast<long long>(v);
+        double frac = v - static_cast<double>(ip);
+        char itmp[32];
+        int in = 0;
+        if (ip == 0) itmp[in++] = '0';
+        while (ip > 0) {
+            itmp[in++] = static_cast<char>('0' + (ip % 10));
+            ip /= 10;
+        }
+        for (int i = in - 1; i >= 0; --i) out[pos++] = itmp[i];
+        if (prec_ > 0) {
+            out[pos++] = '.';
+            for (int i = 0; i < prec_ && i < 12; ++i) {
+                frac *= 10.0;
+                int d = static_cast<int>(frac);
+                if (d < 0) d = 0;
+                if (d > 9) d = 9;
+                out[pos++] = static_cast<char>('0' + d);
+                frac -= static_cast<double>(d);
+            }
+        }
+        emit_padded(&out[0], static_cast<size_t>(pos));
+        return *this;
+    }
+};
+
+inline ostream &endl(ostream &os) {
+    os.put('\n');
+    return os.flush();
+}
+inline ostream &hex(ostream &os) { os._set_base(16); return os; }
+inline ostream &dec(ostream &os) { os._set_base(10); return os; }
+inline ostream &boolalpha(ostream &os) { os._set_boolalpha(true); return os; }
+inline ostream &noboolalpha(ostream &os) { os._set_boolalpha(false); return os; }
+}
+#endif

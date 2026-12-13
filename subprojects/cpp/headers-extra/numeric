@@ -1,0 +1,67 @@
+#ifndef WASMICC_CPP_NUMERIC
+#define WASMICC_CPP_NUMERIC
+namespace std {
+template <typename It, typename T>
+inline T accumulate(It first, It last, T init) {
+    for (; first != last; ++first) {
+        init = init + *first;
+    }
+    return init;
+}
+
+template <typename It, typename T, typename Op>
+inline T accumulate(It first, It last, T init, Op op) {
+    for (; first != last; ++first) {
+        init = op(init, *first);
+    }
+    return init;
+}
+
+template <typename It, typename T>
+inline void iota(It first, It last, T value) {
+    for (; first != last; ++first, ++value) {
+        *first = value;
+    }
+}
+
+template <typename It1, typename It2, typename T>
+inline T inner_product(It1 first1, It1 last1, It2 first2, T init) {
+    for (; first1 != last1; ++first1, ++first2) {
+        init = init + (*first1) * (*first2);
+    }
+    return init;
+}
+
+template <typename InIt, typename OutIt>
+inline OutIt partial_sum(InIt first, InIt last, OutIt d_first) {
+    if (first == last) return d_first;
+    auto acc = *first;
+    *d_first = acc;
+    ++first;
+    ++d_first;
+    for (; first != last; ++first, ++d_first) {
+        acc = acc + *first;
+        *d_first = acc;
+    }
+    return d_first;
+}
+
+template <typename T>
+inline T gcd(T a, T b) {
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b != 0) {
+        T t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+template <typename T>
+inline T lcm(T a, T b) {
+    if (a == 0 || b == 0) return 0;
+    return (a / gcd(a, b)) * b;
+}
+}
+#endif

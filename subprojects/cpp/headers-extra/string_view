@@ -1,0 +1,72 @@
+#ifndef WASMICC_CPP_STRING_VIEW
+#define WASMICC_CPP_STRING_VIEW
+#include <cstddef>
+#include <cstring>
+#include <string>
+namespace std {
+class string_view {
+    const char *data_;
+    size_t size_;
+public:
+    static const size_t npos = static_cast<size_t>(-1);
+    string_view() : data_(nullptr), size_(0) {}
+    string_view(const char *s) : data_(s), size_(s ? ::strlen(s) : 0) {}
+    string_view(const char *s, size_t n) : data_(s), size_(n) {}
+    string_view(const string &s) : data_(s.c_str()), size_(s.size()) {}
+    const char *data() const { return data_; }
+    size_t size() const { return size_; }
+    size_t length() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    char operator[](size_t i) const { return data_[i]; }
+    char at(size_t i) const { if (i >= size_) __builtin_trap(); return data_[i]; }
+    char front() const { return data_[0]; }
+    char back() const { return data_[size_ - 1]; }
+    const char *begin() const { return data_; }
+    const char *end() const { return data_ + size_; }
+    void remove_prefix(size_t n) {
+        if (n > size_) n = size_;
+        data_ += n;
+        size_ -= n;
+    }
+    void remove_suffix(size_t n) {
+        if (n > size_) n = size_;
+        size_ -= n;
+    }
+    string_view substr(size_t pos = 0, size_t count = npos) const {
+        if (pos > size_) __builtin_trap();
+        size_t avail = size_ - pos;
+        if (count > avail) count = avail;
+        return string_view(data_ + pos, count);
+    }
+    int compare(string_view o) const {
+        size_t n = size_ < o.size_ ? size_ : o.size_;
+        for (size_t i = 0; i < n; ++i) {
+            unsigned char a = static_cast<unsigned char>(data_[i]);
+            unsigned char b = static_cast<unsigned char>(o.data_[i]);
+            if (a < b) return -1;
+            if (a > b) return 1;
+        }
+        if (size_ < o.size_) return -1;
+        if (size_ > o.size_) return 1;
+        return 0;
+    }
+    size_t find(char c, size_t pos = 0) const {
+        for (size_t i = pos; i < size_; ++i) {
+            if (data_[i] == c) return i;
+        }
+        return npos;
+    }
+    size_t find(string_view v, size_t pos = 0) const {
+        if (v.size_ == 0) return pos <= size_ ? pos : npos;
+        if (v.size_ > size_) return npos;
+        for (size_t i = pos; i + v.size_ <= size_; ++i) {
+            if (::memcmp(data_ + i, v.data_, v.size_) == 0) return i;
+        }
+        return npos;
+    }
+    bool operator==(string_view o) const { return size_ == o.size_ && compare(o) == 0; }
+    bool operator!=(string_view o) const { return !(*this == o); }
+    bool operator<(string_view o) const { return compare(o) < 0; }
+};
+}
+#endif

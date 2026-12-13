@@ -1,0 +1,65 @@
+#ifndef WASMICC_CPP_VALARRAY
+#define WASMICC_CPP_VALARRAY
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+namespace std {
+template <typename T>
+class valarray {
+    T *data_;
+    size_t size_;
+public:
+    valarray() : data_(nullptr), size_(0) {}
+    valarray(size_t n) : data_(nullptr), size_(n) {
+        if (n > 0) {
+            data_ = static_cast<T *>(::malloc(n * sizeof(T)));
+            if (!data_) __builtin_trap();
+            ::memset(data_, 0, n * sizeof(T));
+        }
+    }
+    valarray(const T &val, size_t n) : data_(nullptr), size_(n) {
+        if (n > 0) {
+            data_ = static_cast<T *>(::malloc(n * sizeof(T)));
+            if (!data_) __builtin_trap();
+            for (size_t i = 0; i < n; ++i) data_[i] = val;
+        }
+    }
+    valarray(const valarray &o) : data_(nullptr), size_(o.size_) {
+        if (size_ > 0) {
+            data_ = static_cast<T *>(::malloc(size_ * sizeof(T)));
+            if (!data_) __builtin_trap();
+            for (size_t i = 0; i < size_; ++i) data_[i] = o.data_[i];
+        }
+    }
+    ~valarray() { if (data_) ::free(data_); }
+    valarray &operator=(const valarray &o) {
+        if (this != &o) {
+            if (data_) ::free(data_);
+            size_ = o.size_;
+            data_ = size_ > 0 ? static_cast<T *>(::malloc(size_ * sizeof(T))) : nullptr;
+            if (size_ > 0 && !data_) __builtin_trap();
+            for (size_t i = 0; i < size_; ++i) data_[i] = o.data_[i];
+        }
+        return *this;
+    }
+    size_t size() const { return size_; }
+    T &operator[](size_t i) { return data_[i]; }
+    const T &operator[](size_t i) const { return data_[i]; }
+    T sum() const {
+        T s = 0;
+        for (size_t i = 0; i < size_; ++i) s = s + data_[i];
+        return s;
+    }
+    valarray operator+(const valarray &o) const {
+        valarray out(size_);
+        for (size_t i = 0; i < size_; ++i) out[i] = data_[i] + o.data_[i];
+        return out;
+    }
+    valarray operator*(const valarray &o) const {
+        valarray out(size_);
+        for (size_t i = 0; i < size_; ++i) out[i] = data_[i] * o.data_[i];
+        return out;
+    }
+};
+}
+#endif

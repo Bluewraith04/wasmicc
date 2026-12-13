@@ -99,6 +99,16 @@ public:
     bool operator==(const string &o) const {
         return size_ == o.size_ && ::memcmp(c_str(), o.c_str(), size_) == 0;
     }
+    bool operator!=(const string &o) const {
+        return !(*this == o);
+    }
+    bool operator==(const char *s) const {
+        size_t n = s ? ::strlen(s) : 0;
+        return size_ == n && (n == 0 || ::memcmp(c_str(), s, n) == 0);
+    }
+    bool operator!=(const char *s) const {
+        return !(*this == s);
+    }
     char &operator[](size_t i) {
 #ifdef __WASMICC_DEBUG__
         if (i >= size_) __builtin_trap();

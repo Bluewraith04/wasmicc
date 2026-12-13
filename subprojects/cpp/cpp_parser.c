@@ -1453,6 +1453,10 @@ static const char *parse_operator_name(cpp_parser *p)
     }
     if (match_punct(p, WASMICC_CPPPUNCT_ARROW)) return "operator->";
     if (match_punct(p, WASMICC_CPPPUNCT_BANG)) return "operator!";
+    if (match_punct(p, WASMICC_CPPPUNCT_LSHIFT)) return "operator<<";
+    if (match_punct(p, WASMICC_CPPPUNCT_RSHIFT)) return "operator>>";
+    if (match_punct(p, WASMICC_CPPPUNCT_INC)) return "operator++";
+    if (match_punct(p, WASMICC_CPPPUNCT_DEC)) return "operator--";
     if (match_kw(p, WASMICC_CPPKW_BOOL)) return "operator bool";
     if (match_kw(p, WASMICC_CPPKW_NEW)) {
         if (match_punct(p, WASMICC_CPPPUNCT_LBRACKET)) {
@@ -3389,6 +3393,8 @@ static const char *binop_to_op_name(wasmicc_cpp_binop op)
     case WASMICC_CPPBIN_LE:  return "operator<=";
     case WASMICC_CPPBIN_GT:  return "operator>";
     case WASMICC_CPPBIN_GE:  return "operator>=";
+    case WASMICC_CPPBIN_SHL: return "operator<<";
+    case WASMICC_CPPBIN_SHR: return "operator>>";
     default: return NULL;
     }
 }
@@ -3415,6 +3421,7 @@ static wasmicc_cpp_expr *parse_binop(cpp_parser *p, int min_prec)
                 m = resolve_method((wasmicc_cpp_type *)lt, op_name, 0, lt->is_const, args, 1u);
                 if (m != NULL) {
                     wasmicc_cpp_expr *mc = alloc_expr(p, WASMICC_CPPEXPR_METHOD_CALL, t->span);
+                    mark_ref_arg_addr_taken(m->func_type, args, 1u);
                     mc->type = m->func_type != NULL ? m->func_type->ret : lt;
                     mc->as.method_call.obj = lhs;
                     mc->as.method_call.method = m;

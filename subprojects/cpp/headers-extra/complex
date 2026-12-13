@@ -1,0 +1,66 @@
+#ifndef WASMICC_CPP_COMPLEX
+#define WASMICC_CPP_COMPLEX
+#include <cmath>
+namespace std {
+template <typename T>
+class complex {
+    T re_;
+    T im_;
+public:
+    complex() : re_(), im_() {}
+    complex(T r, T i) : re_(r), im_(i) {}
+    T real() const { return re_; }
+    T imag() const { return im_; }
+    void real(T r) { re_ = r; }
+    void imag(T i) { im_ = i; }
+};
+
+template <>
+class complex<double> {
+    double re_;
+    double im_;
+public:
+    complex() : re_(0.0), im_(0.0) {}
+    complex(double r, double i) : re_(r), im_(i) {}
+    double real() const { return re_; }
+    double imag() const { return im_; }
+    void real(double r) { re_ = r; }
+    void imag(double i) { im_ = i; }
+    complex<double> operator+(const complex<double> &o) const {
+        return complex<double>(re_ + o.real(), im_ + o.imag());
+    }
+    complex<double> operator-(const complex<double> &o) const {
+        return complex<double>(re_ - o.real(), im_ - o.imag());
+    }
+    complex<double> operator*(const complex<double> &o) const {
+        return complex<double>(re_ * o.real() - im_ * o.imag(),
+                               re_ * o.imag() + im_ * o.real());
+    }
+    complex<double> operator/(const complex<double> &o) const {
+        double d = o.real() * o.real() + o.imag() * o.imag();
+        return complex<double>((re_ * o.real() + im_ * o.imag()) / d,
+                               (im_ * o.real() - re_ * o.imag()) / d);
+    }
+    bool operator==(const complex<double> &o) const {
+        return re_ == o.real() && im_ == o.imag();
+    }
+    bool operator!=(const complex<double> &o) const { return !(*this == o); }
+};
+
+inline double abs(const complex<double> &z) {
+    double r = z.real();
+    double i = z.imag();
+    return ::sqrt(r * r + i * i);
+}
+
+inline double norm(const complex<double> &z) {
+    double r = z.real();
+    double i = z.imag();
+    return r * r + i * i;
+}
+
+inline complex<double> conj(const complex<double> &z) {
+    return complex<double>(z.real(), -z.imag());
+}
+}
+#endif

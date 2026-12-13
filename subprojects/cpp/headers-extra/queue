@@ -1,0 +1,66 @@
+#ifndef WASMICC_CPP_QUEUE
+#define WASMICC_CPP_QUEUE
+#include <cstddef>
+#include <deque>
+#include <vector>
+namespace std {
+template <typename T>
+class queue {
+    deque<T> c_;
+public:
+    bool empty() const { return c_.empty(); }
+    size_t size() const { return c_.size(); }
+    T &front() { return c_.front(); }
+    const T &front() const { return c_.front(); }
+    T &back() { return c_.back(); }
+    const T &back() const { return c_.back(); }
+    void push(const T &v) { c_.push_back(v); }
+    void pop() { c_.pop_front(); }
+};
+
+template <typename T>
+class priority_queue {
+    vector<T> c_;
+    void sift_up(size_t i) {
+        while (i > 0) {
+            size_t p = (i - 1) / 2;
+            if (c_[p] < c_[i]) {
+                T tmp = c_[p];
+                c_[p] = c_[i];
+                c_[i] = tmp;
+                i = p;
+            } else break;
+        }
+    }
+    void sift_down(size_t i) {
+        size_t n = c_.size();
+        while (true) {
+            size_t l = 2 * i + 1;
+            size_t r = 2 * i + 2;
+            size_t best = i;
+            if (l < n && c_[best] < c_[l]) best = l;
+            if (r < n && c_[best] < c_[r]) best = r;
+            if (best == i) break;
+            T tmp = c_[i];
+            c_[i] = c_[best];
+            c_[best] = tmp;
+            i = best;
+        }
+    }
+public:
+    bool empty() const { return c_.empty(); }
+    size_t size() const { return c_.size(); }
+    const T &top() const { return c_[0]; }
+    void push(const T &v) {
+        c_.push_back(v);
+        sift_up(c_.size() - 1);
+    }
+    void pop() {
+        if (c_.empty()) return;
+        c_[0] = c_.back();
+        c_.pop_back();
+        if (!c_.empty()) sift_down(0);
+    }
+};
+}
+#endif

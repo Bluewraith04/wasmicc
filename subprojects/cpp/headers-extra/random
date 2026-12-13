@@ -1,0 +1,67 @@
+#ifndef WASMICC_CPP_RANDOM
+#define WASMICC_CPP_RANDOM
+#include <cstdint>
+namespace std {
+class mt19937 {
+    uint32_t state_;
+public:
+    mt19937() : state_(5489u) {}
+    explicit mt19937(uint32_t seed) : state_(seed ? seed : 5489u) {}
+    void seed(uint32_t s) { state_ = s ? s : 5489u; }
+    static uint32_t min() { return 0; }
+    static uint32_t max() { return 0xffffffffu; }
+    uint32_t operator()() {
+        uint32_t x = state_;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 17);
+        x = x ^ (x << 5);
+        state_ = x;
+        return x;
+    }
+};
+
+class minstd_rand {
+    uint32_t state_;
+public:
+    minstd_rand() : state_(1u) {}
+    explicit minstd_rand(uint32_t seed) : state_(seed % 2147483647u) {
+        if (state_ == 0) state_ = 1u;
+    }
+    uint32_t operator()() {
+        uint64_t next = static_cast<uint64_t>(state_) * 48271ull % 2147483647ull;
+        state_ = static_cast<uint32_t>(next);
+        return state_;
+    }
+};
+
+template <typename IntType = int>
+class uniform_int_distribution {
+    IntType a_;
+    IntType b_;
+public:
+    uniform_int_distribution() : a_(0), b_(1) {}
+    uniform_int_distribution(IntType a, IntType b) : a_(a), b_(b) {}
+    IntType operator()(mt19937 &rng) const {
+        uint32_t span = static_cast<uint32_t>(b_ - a_) + 1u;
+        return a_ + static_cast<IntType>(rng() % span);
+    }
+    IntType operator()(minstd_rand &rng) const {
+        uint32_t span = static_cast<uint32_t>(b_ - a_) + 1u;
+        return a_ + static_cast<IntType>(rng() % span);
+    }
+};
+
+template <typename RealType = double>
+class uniform_real_distribution {
+    RealType a_;
+    RealType b_;
+public:
+    uniform_real_distribution() : a_(0.0), b_(1.0) {}
+    uniform_real_distribution(RealType a, RealType b) : a_(a), b_(b) {}
+    RealType operator()(mt19937 &rng) const {
+        RealType u = static_cast<RealType>(rng()) / 4294967296.0;
+        return a_ + (b_ - a_) * u;
+    }
+};
+}
+#endif

@@ -1,0 +1,20 @@
+#ifndef WASMICC_CPP_TUPLE
+#define WASMICC_CPP_TUPLE
+#include <utility>
+namespace std {
+template <typename T0, typename T1>
+struct tuple {
+    T0 first;
+    T1 second;
+    tuple() : first(), second() {}
+};
+
+template <typename T0, typename T1>
+inline tuple<T0, T1> make_tuple(const T0 &a, const T1 &b) {
+    tuple<T0, T1> t;
+    t.first = a;
+    t.second = b;
+    return t;
+}
+}
+#endif

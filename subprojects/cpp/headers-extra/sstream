@@ -1,0 +1,39 @@
+#ifndef WASMICC_CPP_SSTREAM
+#define WASMICC_CPP_SSTREAM
+#include <istream>
+#include <ostream>
+#include <string>
+namespace std {
+class ostringstream : public ostream {
+    string data_;
+public:
+    ostringstream() : ostream(-1, &data_), data_() {}
+    string str() const { return data_; }
+    void str(const string &s) { data_ = s; }
+};
+
+class istringstream : public istream {
+    string data_;
+public:
+    istringstream() : istream(nullptr, 0), data_() {}
+    istringstream(const char *s) : istream(s, s ? ::strlen(s) : 0), data_() {}
+    istringstream(const string &s) : istream(nullptr, 0), data_() {
+        data_ = s;
+        src_ = data_.c_str();
+        len_ = data_.size();
+        pos_ = 0;
+        eof_ = (len_ == 0);
+        fail_ = false;
+    }
+    string str() const { return data_; }
+};
+
+class stringstream : public ostream {
+    string data_;
+public:
+    stringstream(const string &s = "") : ostream(-1, &data_), data_(s) {}
+    string str() const { return data_; }
+    void str(const string &s) { data_ = s; }
+};
+}
+#endif

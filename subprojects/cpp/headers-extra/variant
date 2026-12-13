@@ -1,0 +1,24 @@
+#ifndef WASMICC_CPP_VARIANT
+#define WASMICC_CPP_VARIANT
+#include <cstddef>
+namespace std {
+struct monostate {};
+
+template <typename T0, typename T1>
+class variant {
+    size_t idx_;
+    T0 v0_;
+    T1 v1_;
+public:
+    variant() : idx_(0), v0_(), v1_() {}
+    variant(const T0 &v) : idx_(0), v0_(v), v1_() {}
+    variant(const T1 &v) : idx_(1), v0_(), v1_(v) {}
+    variant(const variant &o) : idx_(o.idx_), v0_(o.v0_), v1_(o.v1_) {}
+    size_t index() const { return idx_; }
+    T0 &as0() { if (idx_ != 0) __builtin_trap(); return v0_; }
+    T1 &as1() { if (idx_ != 1) __builtin_trap(); return v1_; }
+    const T0 &as0() const { if (idx_ != 0) __builtin_trap(); return v0_; }
+    const T1 &as1() const { if (idx_ != 1) __builtin_trap(); return v1_; }
+};
+}
+#endif

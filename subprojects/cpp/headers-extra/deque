@@ -1,0 +1,59 @@
+#ifndef WASMICC_CPP_DEQUE
+#define WASMICC_CPP_DEQUE
+#include <cstddef>
+#include <cstdlib>
+#include <new>
+namespace std {
+template <typename T>
+class deque {
+    T *buf_;
+    size_t cap_;
+    size_t head_;
+    size_t size_;
+    void grow() {
+        size_t nc = cap_ == 0 ? 8 : cap_ * 2;
+        T *nb = static_cast<T *>(::malloc(nc * sizeof(T)));
+        if (nb == nullptr) __builtin_trap();
+        for (size_t i = 0; i < size_; ++i) {
+            nb[i] = buf_[(head_ + i) % cap_];
+        }
+        if (buf_ != nullptr) ::free(buf_);
+        buf_ = nb;
+        cap_ = nc;
+        head_ = 0;
+    }
+public:
+    deque() : buf_(nullptr), cap_(0), head_(0), size_(0) {}
+    ~deque() { if (buf_ != nullptr) ::free(buf_); }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    void clear() { size_ = 0; head_ = 0; }
+    T &operator[](size_t i) { return buf_[(head_ + i) % cap_]; }
+    const T &operator[](size_t i) const { return buf_[(head_ + i) % cap_]; }
+    T &front() { return buf_[head_]; }
+    const T &front() const { return buf_[head_]; }
+    T &back() { return buf_[(head_ + size_ - 1) % cap_]; }
+    const T &back() const { return buf_[(head_ + size_ - 1) % cap_]; }
+    void push_back(const T &v) {
+        if (size_ == cap_) grow();
+        buf_[(head_ + size_) % cap_] = v;
+        ++size_;
+    }
+    void push_front(const T &v) {
+        if (size_ == cap_) grow();
+        head_ = (head_ + cap_ - 1) % cap_;
+        buf_[head_] = v;
+        ++size_;
+    }
+    void pop_back() {
+        if (size_ > 0) --size_;
+    }
+    void pop_front() {
+        if (size_ > 0) {
+            head_ = (head_ + 1) % cap_;
+            --size_;
+        }
+    }
+};
+}
+#endif

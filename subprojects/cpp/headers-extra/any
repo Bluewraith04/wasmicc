@@ -1,0 +1,65 @@
+#ifndef WASMICC_CPP_ANY
+#define WASMICC_CPP_ANY
+#include <cstddef>
+#include <cstring>
+#include <cstdlib>
+namespace std {
+class any {
+    void *data_;
+    size_t size_;
+public:
+    any() : data_(nullptr), size_(0) {}
+    any(const any &o) : data_(nullptr), size_(o.size_) {
+        if (o.data_ && o.size_ > 0) {
+            data_ = ::malloc(o.size_);
+            if (!data_) __builtin_trap();
+            ::memcpy(data_, o.data_, o.size_);
+        }
+    }
+    ~any() { reset(); }
+    any &operator=(const any &o) {
+        if (this != &o) {
+            reset();
+            if (o.data_ && o.size_ > 0) {
+                data_ = ::malloc(o.size_);
+                if (!data_) __builtin_trap();
+                ::memcpy(data_, o.data_, o.size_);
+                size_ = o.size_;
+            }
+        }
+        return *this;
+    }
+    bool has_value() const { return data_ != nullptr; }
+    size_t raw_size() const { return size_; }
+    const void *raw_ptr() const { return data_; }
+    void set_raw(const void *p, size_t n) {
+        reset();
+        if (p && n > 0) {
+            data_ = ::malloc(n);
+            if (!data_) __builtin_trap();
+            ::memcpy(data_, p, n);
+            size_ = n;
+        }
+    }
+    void reset() {
+        if (data_) ::free(data_);
+        data_ = nullptr;
+        size_ = 0;
+    }
+};
+
+template <typename T>
+inline any make_any(const T &v) {
+    any a;
+    a.set_raw(&v, sizeof(T));
+    return a;
+}
+
+template <typename T>
+inline bool any_read(const any &a, T *out) {
+    if (!a.has_value() || a.raw_size() != sizeof(T)) return false;
+    ::memcpy(out, a.raw_ptr(), sizeof(T));
+    return true;
+}
+}
+#endif

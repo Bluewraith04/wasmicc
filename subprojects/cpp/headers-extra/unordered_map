@@ -1,0 +1,50 @@
+#ifndef WASMICC_CPP_UNORDERED_MAP
+#define WASMICC_CPP_UNORDERED_MAP
+#include <cstddef>
+#include <utility>
+#include <vector>
+namespace std {
+template <typename K, typename V>
+class unordered_map {
+    vector<pair<K, V> > data_;
+public:
+    size_t size() const { return data_.size(); }
+    bool empty() const { return data_.empty(); }
+    void clear() { data_.clear(); }
+    pair<K, V> *begin() { return data_.begin(); }
+    pair<K, V> *end() { return data_.end(); }
+    const pair<K, V> *begin() const { return data_.begin(); }
+    const pair<K, V> *end() const { return data_.end(); }
+    pair<K, V> *find(const K &k) {
+        for (size_t i = 0; i < data_.size(); ++i) {
+            if (data_[i].first == k) return data_.begin() + i;
+        }
+        return data_.end();
+    }
+    size_t count(const K &k) const {
+        for (size_t i = 0; i < data_.size(); ++i) {
+            if (data_[i].first == k) return 1;
+        }
+        return 0;
+    }
+    V &operator[](const K &k) {
+        for (size_t i = 0; i < data_.size(); ++i) {
+            if (data_[i].first == k) return data_[i].second;
+        }
+        pair<K, V> entry;
+        entry.first = k;
+        data_.push_back(entry);
+        return data_[data_.size() - 1].second;
+    }
+    void erase(const K &k) {
+        for (size_t i = 0; i < data_.size(); ++i) {
+            if (data_[i].first == k) {
+                data_[i] = data_[data_.size() - 1];
+                data_.pop_back();
+                return;
+            }
+        }
+    }
+};
+}
+#endif

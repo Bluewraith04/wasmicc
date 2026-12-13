@@ -1,0 +1,18 @@
+#ifndef WASMICC_CPP_STACK
+#define WASMICC_CPP_STACK
+#include <cstddef>
+#include <vector>
+namespace std {
+template <typename T>
+class stack {
+    vector<T> c_;
+public:
+    bool empty() const { return c_.empty(); }
+    size_t size() const { return c_.size(); }
+    T &top() { return c_.back(); }
+    const T &top() const { return c_.back(); }
+    void push(const T &v) { c_.push_back(v); }
+    void pop() { c_.pop_back(); }
+};
+}
+#endif

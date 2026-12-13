@@ -1,0 +1,22 @@
+#ifndef WASMICC_CPP_RATIO
+#define WASMICC_CPP_RATIO
+#include <cstdint>
+namespace std {
+struct nano {
+    int64_t get_num() const { return 1LL; }
+    int64_t get_den() const { return 1000000000LL; }
+};
+struct micro {
+    int64_t get_num() const { return 1LL; }
+    int64_t get_den() const { return 1000000LL; }
+};
+struct milli {
+    int64_t get_num() const { return 1LL; }
+    int64_t get_den() const { return 1000LL; }
+};
+struct unit_ratio {
+    int64_t get_num() const { return 1LL; }
+    int64_t get_den() const { return 1LL; }
+};
+}
+#endif

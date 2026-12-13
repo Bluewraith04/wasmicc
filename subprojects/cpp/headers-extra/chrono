@@ -1,0 +1,47 @@
+#ifndef WASMICC_CPP_CHRONO
+#define WASMICC_CPP_CHRONO
+#include <cstdint>
+#include <ratio>
+namespace std {
+namespace chrono {
+template <typename Rep, typename Period>
+class duration {
+    Rep count_;
+public:
+    duration() : count_(0) {}
+    explicit duration(Rep r) : count_(r) {}
+    Rep count() const { return count_; }
+    duration operator+(const duration &o) const { return duration(count_ + o.count_); }
+    duration operator-(const duration &o) const { return duration(count_ - o.count_); }
+    bool operator==(const duration &o) const { return count_ == o.count_; }
+    bool operator!=(const duration &o) const { return count_ != o.count_; }
+    bool operator<(const duration &o) const { return count_ < o.count_; }
+};
+
+inline duration<int32_t, nano> nanoseconds(int32_t v) { return duration<int32_t, nano>(v); }
+inline duration<int32_t, micro> microseconds(int32_t v) { return duration<int32_t, micro>(v); }
+inline duration<int32_t, milli> milliseconds(int32_t v) { return duration<int32_t, milli>(v); }
+inline duration<int32_t, unit_ratio> seconds(int32_t v) { return duration<int32_t, unit_ratio>(v); }
+
+inline duration<int32_t, milli> to_milliseconds(const duration<int32_t, unit_ratio> &d) {
+    return milliseconds(d.count() * 1000);
+}
+
+inline duration<int32_t, milli> to_milliseconds(const duration<int32_t, milli> &d) {
+    return d;
+}
+
+struct steady_clock {
+    static int32_t now_ms() {
+        static int32_t tick = 0;
+        tick = tick + 1;
+        return tick;
+    }
+};
+
+struct system_clock {
+    static int32_t now_ms() { return steady_clock::now_ms(); }
+};
+}
+}
+#endif

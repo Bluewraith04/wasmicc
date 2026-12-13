@@ -193,6 +193,18 @@ export function buildPacks() {
         throw new Error(`webgpu pack gz=${webgpuPack.gzBytes.length} B > 64 KB`);
     }
 
+    // stl-ext headers pack (wasmicc++ only, LIB-NFR-SIZE-06 <= 160 KB gz)
+    const cppExtraHdrDir = path.join(ROOT, "subprojects", "cpp", "headers-extra");
+    const stlExtFiles = {};
+    for (const hname of fs.readdirSync(cppExtraHdrDir).sort()) {
+        stlExtFiles[`/wasmicc/include/c++/${hname}`] = fs.readFileSync(path.join(cppExtraHdrDir, hname), "utf8");
+    }
+    const stlExtPack = makePack("stl-ext", "on-demand", stlExtFiles);
+    fs.writeFileSync(path.join(PACKS_DIR, "stl-ext.pack.json"), stlExtPack.jsonBytes);
+    if (stlExtPack.gzBytes.length > 160 * 1024) {
+        throw new Error(`stl-ext pack gz=${stlExtPack.gzBytes.length} B > 160 KB`);
+    }
+
     // Manifest
     const manifest = {
         formatVersion: WASMICC_PACK_FORMAT_VERSION,
@@ -279,6 +291,17 @@ export function buildPacks() {
                 sha256: webgpuPack.sha256,
                 rawBytes: webgpuPack.jsonBytes.length,
                 gzBytes: webgpuPack.gzBytes.length,
+            },
+            "stl-ext": {
+                name: "stl-ext",
+                url: "packs/stl-ext.pack.json",
+                tier: "on-demand",
+                cppOnly: true,
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: stlExtPack.sha256,
+                rawBytes: stlExtPack.jsonBytes.length,
+                gzBytes: stlExtPack.gzBytes.length,
             },
         },
     };

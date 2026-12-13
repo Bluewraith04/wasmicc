@@ -1,0 +1,16 @@
+#ifndef WASMICC_CPP_IOMANIP
+#define WASMICC_CPP_IOMANIP
+#include <ostream>
+namespace std {
+inline _setw_t setw(int w) {
+    _setw_t r;
+    r.w = w;
+    return r;
+}
+inline _setprec_t setprecision(int p) {
+    _setprec_t r;
+    r.p = p;
+    return r;
+}
+}
+#endif

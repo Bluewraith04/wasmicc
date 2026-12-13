@@ -1,0 +1,18 @@
+#ifndef WASMICC_CPP_IOSTREAM
+#define WASMICC_CPP_IOSTREAM
+#include <istream>
+#include <ostream>
+namespace std {
+class _stdout_stream : public ostream {
+public:
+    _stdout_stream() : ostream(1, nullptr) {}
+};
+class _stderr_stream : public ostream {
+public:
+    _stderr_stream() : ostream(2, nullptr) {}
+};
+static _stdout_stream cout;
+static _stderr_stream cerr;
+static istream cin;
+}
+#endif

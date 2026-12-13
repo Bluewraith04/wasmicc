@@ -1,0 +1,51 @@
+#ifndef WASMICC_CPP_FUNCTIONAL
+#define WASMICC_CPP_FUNCTIONAL
+#include <cstddef>
+#include <cstdint>
+namespace std {
+template <typename T>
+struct less {
+    bool operator()(const T &a, const T &b) const { return a < b; }
+};
+template <typename T>
+struct greater {
+    bool operator()(const T &a, const T &b) const { return a > b; }
+};
+template <typename T>
+struct equal_to {
+    bool operator()(const T &a, const T &b) const { return a == b; }
+};
+template <typename T>
+struct plus {
+    T operator()(const T &a, const T &b) const { return a + b; }
+};
+template <typename T>
+struct minus {
+    T operator()(const T &a, const T &b) const { return a - b; }
+};
+template <typename T>
+struct multiplies {
+    T operator()(const T &a, const T &b) const { return a * b; }
+};
+
+template <typename T>
+struct hash {
+    size_t operator()(const T &v) const {
+        return static_cast<size_t>(v) * 2654435761u;
+    }
+};
+
+template <typename R, typename A0>
+class function1 {
+    R (*fn_)(A0);
+public:
+    function1() : fn_(nullptr) {}
+    function1(R (*f)(A0)) : fn_(f) {}
+    explicit operator bool() const { return fn_ != nullptr; }
+    R operator()(A0 a0) const {
+        if (!fn_) __builtin_trap();
+        return fn_(a0);
+    }
+};
+}
+#endif
