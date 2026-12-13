@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wasmicc Lab</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: #1e293b; border-bottom: 1px solid #334155; }
+    main { display: grid; grid-template-columns: 220px 1fr 420px; gap: 12px; padding: 12px; height: calc(100vh - 54px); box-sizing: border-box; }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 10px; overflow: auto; }
+    textarea { width: 100%; height: calc(100% - 40px); background: #0f172a; color: #f8fafc; border: 1px solid #334155; font-family: monospace; font-size: 13px; padding: 8px; box-sizing: border-box; }
+    button { background: #0ea5e9; color: #0f172a; border: none; border-radius: 4px; padding: 6px 10px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #334155; color: #e2e8f0; }
+    pre { background: #0f172a; padding: 8px; border-radius: 4px; font-size: 12px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>wasmicc Lab</strong>
+    <button id="btn-run">Compile &amp; Run</button>
+    <button id="btn-hotreload" class="secondary">Hot Reload</button>
+    <button id="btn-prefetch" class="secondary">Download All Packs</button>
+    <button id="btn-open-dir" class="secondary">Open Folder</button>
+    <span id="status-text" style="margin-left:auto;font-size:12px;color:#94a3b8;">Initializing...</span>
+  </header>
+  <main>
+    <section class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong>Project Files</strong>
+        <button id="btn-new-file" class="secondary">+</button>
+      </div>
+      <div id="file-list"></div>
+    </section>
+    <section class="panel">
+      <div style="margin-bottom:6px;"><strong id="active-file-name">main.c</strong></div>
+      <textarea id="editor" spellcheck="false"></textarea>
+    </section>
+    <section class="panel">
+      <strong>Output</strong>
+      <pre id="stdout-log"></pre>
+      <strong>Live Memory &amp; Pointer Visualizer</strong>
+      <div id="memvis-root"></div>
+      <strong>Replay Log</strong>
+      <pre id="replay-log">[]</pre>
+    </section>
+  </main>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+[package]
+name = "wasmicc-host-abi"
+version = "0.1.0"
+edition = "2021"
+description = "Thin wasm32-unknown-unknown bindings for the wasmicc 4-group Host ABI"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
