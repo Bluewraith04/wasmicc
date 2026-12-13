@@ -176,6 +176,23 @@ export function buildPacks() {
         throw new Error(`gpu pack gz=${gpuPack.gzBytes.length} B > 48 KB`);
     }
 
+    // webgpu pack (on-demand, LIB-WGPU-01, LIB-NFR-SIZE-06 <= 64 KB gz)
+    const webgpuDir = path.join(ROOT, "runtime", "webgpu");
+    const webgpuO = path.join(PACKS_DIR, "libwebgpu.o");
+    const rWebgpu = spawnSync(WASMICC, ["-c", "-I", webgpuDir, "-I", libcInc, "-o", webgpuO, path.join(webgpuDir, "webgpu.c")], { encoding: "utf8" });
+    if (rWebgpu.status !== 0) {
+        throw new Error(`build_packs webgpu failed:\n${rWebgpu.stderr}`);
+    }
+    const webgpuPack = makePack("webgpu", "on-demand", {
+        "/wasmicc/include/webgpu.h": fs.readFileSync(path.join(webgpuDir, "webgpu.h"), "utf8"),
+        "/wasmicc/lib/libwebgpu.o": fs.readFileSync(webgpuO),
+        "/wasmicc/lib/index": "webgpu: libwebgpu.o\n",
+    });
+    fs.writeFileSync(path.join(PACKS_DIR, "webgpu.pack.json"), webgpuPack.jsonBytes);
+    if (webgpuPack.gzBytes.length > 64 * 1024) {
+        throw new Error(`webgpu pack gz=${webgpuPack.gzBytes.length} B > 64 KB`);
+    }
+
     // Manifest
     const manifest = {
         formatVersion: WASMICC_PACK_FORMAT_VERSION,
@@ -252,6 +269,16 @@ export function buildPacks() {
                 sha256: gpuPack.sha256,
                 rawBytes: gpuPack.jsonBytes.length,
                 gzBytes: gpuPack.gzBytes.length,
+            },
+            webgpu: {
+                name: "webgpu",
+                url: "packs/webgpu.pack.json",
+                tier: "on-demand",
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: webgpuPack.sha256,
+                rawBytes: webgpuPack.jsonBytes.length,
+                gzBytes: webgpuPack.gzBytes.length,
             },
         },
     };

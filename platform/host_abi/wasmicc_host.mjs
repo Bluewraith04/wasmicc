@@ -29,6 +29,11 @@ export function validateModuleImports(mod, options = {}) {
                 "module imports wasmicc_gpu (gpu library), which is not supported by this host"
             );
         }
+        if (imp.module === "wasmicc_webgpu") {
+            throw new Error(
+                "module imports wasmicc_webgpu (webgpu library), which is not supported by this host"
+            );
+        }
         if (imp.module.startsWith("wasmicc_")) {
             throw new Error(
                 `unsupported host extension group '${imp.module}': not loaded in this host`
