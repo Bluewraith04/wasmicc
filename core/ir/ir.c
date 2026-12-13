@@ -504,7 +504,7 @@ void wasmicc_ir_add_debug_ext(
         if (mod->debug_ext_count > 0u && mod->debug_ext != NULL) {
             memcpy(nr, mod->debug_ext, mod->debug_ext_count * sizeof(*mod->debug_ext));
         }
-        mod->debug_ext = nr;
+        mod->debug_ext = (wasmicc_ir_debug_ext *)nr;
         mod->debug_ext_cap = nc;
     }
     mod->debug_ext[mod->debug_ext_count].kind = kind;

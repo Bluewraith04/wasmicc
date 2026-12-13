@@ -6,6 +6,25 @@ import { spawnSync } from "node:child_process";
 const ROOT = process.cwd();
 const OUT_WASM = path.join(ROOT, "build", "wasmicc.wasm");
 const FEATURES = "mvp,sign-extension,saturating-float-to-int,bulk-memory,mutable-global";
+const WASM_OPT_FLAGS = [
+    "-Oz",
+    "--enable-sign-ext",
+    "--enable-bulk-memory",
+    "--enable-mutable-globals",
+    "--enable-nontrapping-float-to-int",
+];
+
+function runWasmOpt(wasmPath) {
+    const optCheck = spawnSync("wasm-opt", ["--version"], { encoding: "utf8" });
+    if (optCheck.status !== 0) return false;
+    const tmpOpt = `${wasmPath}.opt.wasm`;
+    const optRes = spawnSync("wasm-opt", [...WASM_OPT_FLAGS, wasmPath, "-o", tmpOpt], { encoding: "utf8" });
+    if (optRes.status !== 0) {
+        throw new Error(`wasm-opt failed on ${wasmPath}:\n${optRes.stderr || optRes.stdout}`);
+    }
+    fs.renameSync(tmpOpt, wasmPath);
+    return true;
+}
 
 function collectCFiles(dir) {
     const out = [];
@@ -56,16 +75,7 @@ export function buildWasmCompiler() {
         throw new Error(`zig cc build_wasm failed:\n${res.stderr}`);
     }
 
-    const optCheck = spawnSync("wasm-opt", ["--version"], { encoding: "utf8" });
-    let usedWasmOpt = false;
-    if (optCheck.status === 0) {
-        const tmpOpt = `${OUT_WASM}.opt.wasm`;
-        const optRes = spawnSync("wasm-opt", ["-Oz", OUT_WASM, "-o", tmpOpt], { encoding: "utf8" });
-        if (optRes.status === 0) {
-            fs.renameSync(tmpOpt, OUT_WASM);
-            usedWasmOpt = true;
-        }
-    }
+    const usedWasmOpt = runWasmOpt(OUT_WASM);
 
     const val = spawnSync("wasm-tools", ["validate", `--features=${FEATURES}`, OUT_WASM], { encoding: "utf8" });
     if (val.status !== 0) {
@@ -119,13 +129,14 @@ export function buildWasmCppCompiler() {
     if (res.status !== 0) {
         throw new Error(`zig cc buildWasmCppCompiler failed:\n${res.stderr}`);
     }
+    const usedWasmOpt = runWasmOpt(outCpp);
     const val = spawnSync("wasm-tools", ["validate", `--features=${FEATURES}`, outCpp], { encoding: "utf8" });
     if (val.status !== 0) {
         throw new Error(`wasm-tools validate wasmicc++.wasm failed:\n${val.stderr}`);
     }
     const rawBytes = fs.readFileSync(outCpp);
     const gzBytes = zlib.gzipSync(rawBytes, { level: 9 });
-    return { path: outCpp, rawBytes: rawBytes.length, gzBytes: gzBytes.length };
+    return { path: outCpp, rawBytes: rawBytes.length, gzBytes: gzBytes.length, usedWasmOpt };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));

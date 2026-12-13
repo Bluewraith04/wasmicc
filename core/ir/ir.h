@@ -258,6 +258,12 @@ typedef struct wasmicc_ir_func {
     size_t op_cap;
 } wasmicc_ir_func;
 
+typedef struct wasmicc_ir_debug_ext {
+    uint8_t kind;
+    const char *name;
+    const char *detail;
+} wasmicc_ir_debug_ext;
+
 typedef struct wasmicc_ir_module {
     wasmicc_arena *arena;
     wasmicc_ir_func **funcs;
@@ -281,11 +287,7 @@ typedef struct wasmicc_ir_module {
     size_t indirect_sig_count;
     size_t indirect_sig_cap;
 
-    struct {
-        uint8_t kind;
-        const char *name;
-        const char *detail;
-    } *debug_ext;
+    wasmicc_ir_debug_ext *debug_ext;
     size_t debug_ext_count;
     size_t debug_ext_cap;
 
