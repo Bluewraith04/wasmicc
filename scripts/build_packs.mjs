@@ -166,6 +166,16 @@ export function buildPacks() {
         throw new Error(`simd pack gz=${simdPack.gzBytes.length} B > 16 KB`);
     }
 
+    // gpu pack (on-demand, LIB-GPU-01, LIB-NFR-SIZE-06 <= 48 KB gz)
+    const gpuDir = path.join(ROOT, "runtime", "gpu");
+    const gpuPack = makePack("gpu", "on-demand", {
+        "/wasmicc/include/wasm_gpu.h": fs.readFileSync(path.join(gpuDir, "wasm_gpu.h"), "utf8"),
+    });
+    fs.writeFileSync(path.join(PACKS_DIR, "gpu.pack.json"), gpuPack.jsonBytes);
+    if (gpuPack.gzBytes.length > 48 * 1024) {
+        throw new Error(`gpu pack gz=${gpuPack.gzBytes.length} B > 48 KB`);
+    }
+
     // Manifest
     const manifest = {
         formatVersion: WASMICC_PACK_FORMAT_VERSION,
@@ -232,6 +242,16 @@ export function buildPacks() {
                 sha256: simdPack.sha256,
                 rawBytes: simdPack.jsonBytes.length,
                 gzBytes: simdPack.gzBytes.length,
+            },
+            gpu: {
+                name: "gpu",
+                url: "packs/gpu.pack.json",
+                tier: "on-demand",
+                abiVersion: WASMICC_ABI_VERSION,
+                compilerVersion: WASMICC_COMPILER_VERSION,
+                sha256: gpuPack.sha256,
+                rawBytes: gpuPack.jsonBytes.length,
+                gzBytes: gpuPack.gzBytes.length,
             },
         },
     };

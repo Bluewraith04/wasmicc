@@ -1213,16 +1213,30 @@ int wasmicc_cpp_lower(
                     : type_to_ir(d->params[k] != NULL ? d->params[k]->type : NULL);
             }
             if (d->body == NULL) {
-                fn = wasmicc_ir_add_extern_func(
-                    out_mod,
-                    d->sym->mangled_name,
-                    pcount > 0u ? param_vts : NULL,
-                    pcount,
-                    ret_vt
-                );
+                if (d->sym->import_module != NULL && d->sym->import_name != NULL) {
+                    fn = wasmicc_ir_add_import(
+                        out_mod,
+                        d->sym->mangled_name,
+                        d->sym->import_module,
+                        d->sym->import_name,
+                        pcount > 0u ? param_vts : NULL,
+                        pcount,
+                        ret_vt
+                    );
+                } else {
+                    fn = wasmicc_ir_add_extern_func(
+                        out_mod,
+                        d->sym->mangled_name,
+                        pcount > 0u ? param_vts : NULL,
+                        pcount,
+                        ret_vt
+                    );
+                }
             } else {
                 const char *exp_name = NULL;
-                if (d->sym->is_extern_c && !d->sym->is_static) {
+                if (d->sym->export_name != NULL) {
+                    exp_name = d->sym->export_name;
+                } else if (d->sym->is_extern_c && !d->sym->is_static) {
                     exp_name = d->sym->mangled_name;
                 } else if (strcmp(d->sym->mangled_name, "main") == 0) {
                     exp_name = "main";

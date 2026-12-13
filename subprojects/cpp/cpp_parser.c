@@ -4156,6 +4156,49 @@ static void parse_top_level_items(cpp_parser *p, int stop_on_rbrace)
         }
 
         {
+            const char *imp_mod = NULL, *imp_name = NULL, *exp_name = NULL;
+            while (peek(p)->kind == WASMICC_TOK_IDENT &&
+                   strcmp(peek(p)->text, "__attribute__") == 0) {
+                advance(p);
+                if (match_punct(p, WASMICC_CPPPUNCT_LPAREN) &&
+                    match_punct(p, WASMICC_CPPPUNCT_LPAREN)) {
+                    int depth = 2;
+                    while (!at_eof(p) && depth > 0) {
+                        const wasmicc_tok *at = peek(p);
+                        if (at->kind == WASMICC_TOK_IDENT &&
+                            (strcmp(at->text, "import_module") == 0 ||
+                             strcmp(at->text, "import_name") == 0 ||
+                             strcmp(at->text, "export_name") == 0)) {
+                            const char *ak = at->text;
+                            advance(p);
+                            if (match_punct(p, WASMICC_CPPPUNCT_LPAREN)) {
+                                const wasmicc_tok *sv = peek(p);
+                                if (sv->kind == WASMICC_TOK_STR_LIT) {
+                                    char *unq = (char *)wasmicc_arena_alloc(p->arena, sv->text_len + 1u);
+                                    size_t ui = 0u, si = 1u;
+                                    while (si + 1u < sv->text_len) {
+                                        if (unq != NULL) unq[ui++] = sv->text[si];
+                                        si++;
+                                    }
+                                    if (unq != NULL) {
+                                        unq[ui] = '\0';
+                                        if (ak[0] == 'e') exp_name = unq;
+                                        else if (ak[7] == 'm') imp_mod = unq;
+                                        else imp_name = unq;
+                                    }
+                                    advance(p);
+                                }
+                                match_punct(p, WASMICC_CPPPUNCT_RPAREN);
+                            }
+                            continue;
+                        }
+                        if (at->kind == WASMICC_TOK_PUNCT && at->subkind == WASMICC_CPPPUNCT_LPAREN) depth++;
+                        else if (at->kind == WASMICC_TOK_PUNCT && at->subkind == WASMICC_CPPPUNCT_RPAREN) depth--;
+                        advance(p);
+                    }
+                }
+            }
+            {
             int is_static = 0, is_extern = 0, is_typedef = 0;
             const wasmicc_cpp_type *base = parse_type_specifiers(p, &is_static, &is_extern, &is_typedef, NULL);
             const char *name = NULL;
@@ -4188,6 +4231,9 @@ static void parse_top_level_items(cpp_parser *p, int stop_on_rbrace)
                     fsym->is_static = is_static;
                     fsym->is_extern = is_extern;
                     fsym->is_extern_c = p->in_extern_c;
+                    if (imp_mod != NULL) fsym->import_module = imp_mod;
+                    if (imp_name != NULL) fsym->import_name = imp_name;
+                    if (exp_name != NULL) fsym->export_name = exp_name;
                 }
                 if (at_punct(p, WASMICC_CPPPUNCT_LBRACE)) {
                     wasmicc_cpp_decl *d = (wasmicc_cpp_decl *)wasmicc_arena_calloc(
@@ -4246,6 +4292,7 @@ static void parse_top_level_items(cpp_parser *p, int stop_on_rbrace)
                     ty = parse_declarator(p, base, &name, &dspan, NULL, NULL, NULL);
                 }
                 expect_punct(p, WASMICC_CPPPUNCT_SEMI, "expected ';'", "insert ';'");
+            }
             }
         }
         parse_pending_method_bodies(p);

@@ -30,6 +30,9 @@ struct wasmicc_cpp_sym {
     int is_static;
     int is_extern;
     int is_extern_c;
+    const char *import_module;
+    const char *import_name;
+    const char *export_name;
     int is_constexpr;
     int addr_taken;
     int64_t enum_val;
