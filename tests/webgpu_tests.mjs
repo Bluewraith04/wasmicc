@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { chromium } from "./browser_deps/node_modules/playwright/index.mjs";
 import { buildPacks } from "../scripts/build_packs.mjs";
 import { wasmiccCreateWebGpuHost } from "../platform/host_abi/wasmicc_webgpu.mjs";
 
@@ -364,6 +366,82 @@ __attribute__((export_name("check_map"))) int check_map(uint32_t fid, WGPUBuffer
         }
         assert.ok(env.ops.includes("rp:draw(3)") && env.ops.includes("rp:drawIdx(3)") && env.ops.includes("cp:disp(4)"));
         console.log("[webgpu] All 5 webgpu.h samples + C++ header + LIB-WGPU-05 + LIB-WGPU-09 PASSED");
+
+        // Live Chrome WebGPU verification of all 5 samples
+        const MIME = { ".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".wasm": "application/wasm" };
+        const server = http.createServer((req, res) => {
+            const urlPath = (req.url || "/").split("?")[0];
+            if (urlPath === "/wgpu_test.html") {
+                res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+                res.end('<!doctype html><html><body><canvas id="cv" width="64" height="64"></canvas></body></html>');
+                return;
+            }
+            const full = path.resolve(ROOT, urlPath.replace(/^\/+/, ""));
+            if (!full.startsWith(ROOT) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+                res.writeHead(404); res.end("not found"); return;
+            }
+            res.writeHead(200, { "Content-Type": MIME[path.extname(full)] || "application/octet-stream" });
+            fs.createReadStream(full).pipe(res);
+        });
+        await new Promise((r) => server.listen(0, "127.0.0.1", r));
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        let browser;
+        try {
+            browser = await chromium.launch({ channel: "chrome", headless: true });
+            const page = await browser.newPage();
+            await page.goto(`${baseUrl}/wgpu_test.html`);
+            const liveRes = await page.evaluate(async () => {
+                const { wasmiccCreateWebGpuHost } = await import("/platform/host_abi/wasmicc_webgpu.mjs");
+                const cv = document.getElementById("cv");
+                const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+                const samples = [
+                    ["wgpu_01_clear", "/build/test_out/webgpu/wgpu_01_clear.wasm", true, false],
+                    ["wgpu_02_triangle", "/build/test_out/webgpu/wgpu_02_triangle.wasm", false, false],
+                    ["wgpu_03_vertex_buf", "/build/test_out/webgpu/wgpu_03_vertex_buf.wasm", false, false],
+                    ["wgpu_04_uniform", "/build/test_out/webgpu/wgpu_04_uniform.wasm", false, false],
+                    ["wgpu_05_compute", "/build/test_out/webgpu/wgpu_05_compute.wasm", false, true],
+                ];
+                const results = [];
+                for (const [name, url, isS1, isS5] of samples) {
+                    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+                    let mem = null, tbl = null;
+                    const wh = wasmiccCreateWebGpuHost({ canvas: cv, getMemory: () => mem, getTable: () => tbl });
+                    const inst = (await WebAssembly.instantiate(bytes, { wasmicc_webgpu: wh.imports })).instance;
+                    mem = inst.exports.memory; tbl = inst.exports.__indirect_function_table;
+                    if (isS1) {
+                        const r1 = inst.exports.step1();
+                        let r2 = -1;
+                        for (let i = 0; i < 100; i++) {
+                            await delay(15);
+                            inst.exports.pump();
+                            r2 = inst.exports.step2();
+                            if (r2 !== -1) break;
+                        }
+                        results.push({ name, ok: r1 === 1 && r2 === 1, r1, r2 });
+                    } else if (isS5) {
+                        const ri = inst.exports.init();
+                        for (let i = 0; i < 60; i++) { await delay(15); inst.exports.pump(); }
+                        const fid = inst.exports.run();
+                        for (let i = 0; i < 60; i++) { await delay(15); inst.exports.pump(); }
+                        const rm = inst.exports.check_map(fid, 0);
+                        results.push({ name, ok: ri === 1 && fid > 0 && rm === 1, ri, fid, rm });
+                    } else {
+                        const ri = inst.exports.init();
+                        for (let i = 0; i < 60; i++) { await delay(15); inst.exports.pump(); }
+                        const rr = inst.exports.run();
+                        results.push({ name, ok: ri === 1 && rr === 1, ri, rr });
+                    }
+                }
+                return results;
+            });
+            for (const r of liveRes) {
+                assert.ok(r.ok, `Live Chrome WebGPU ${r.name} failed: ${JSON.stringify(r)}`);
+            }
+            console.log(`[webgpu] Live Chrome WebGPU PASSED (${liveRes.map((r) => r.name).join(", ")})`);
+        } finally {
+            if (browser) await browser.close();
+            server.close();
+        }
     } finally {
         if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
     }

@@ -926,7 +926,14 @@ static const wasmicc_c_type *parse_type_suffix(
 {
     if (match_punct(p, WASMICC_CPUNCT_LBRACKET)) {
         uint32_t len = 0u;
-        if (!at_punct(p, WASMICC_CPUNCT_RBRACKET)) {
+        while (match_kw(p, WASMICC_CKW_STATIC) ||
+               match_kw(p, WASMICC_CKW_CONST) ||
+               match_kw(p, WASMICC_CKW_VOLATILE) ||
+               match_kw(p, WASMICC_CKW_RESTRICT)) {
+        }
+        if (match_punct(p, WASMICC_CPUNCT_STAR)) {
+            len = 0u;
+        } else if (!at_punct(p, WASMICC_CPUNCT_RBRACKET)) {
             wasmicc_c_expr *sz_expr = parse_expr(p);
             int64_t val = 0;
             if (eval_const_expr(sz_expr, &val) && val >= 0) {
@@ -3352,6 +3359,63 @@ int wasmicc_c_parse(
                 }
                 if (decls != NULL) {
                     decls[decl_count++] = d;
+                }
+                while (match_punct(&p, WASMICC_CPUNCT_COMMA)) {
+                    const char *next_name = NULL;
+                    wasmicc_span next_span;
+                    wasmicc_c_sym **next_params = NULL;
+                    size_t next_pcount = 0u;
+                    const wasmicc_c_type *next_ty = parse_declarator(
+                        &p, base, &next_name, &next_span, &next_params, &next_pcount);
+                    if (next_ty != NULL && next_ty->kind == WASMICC_CTYPE_FUNC) {
+                        wasmicc_c_sym *nsym = next_name != NULL
+                            ? insert_sym(&p, next_name, next_ty, WASMICC_CSYM_FUNC, is_static, is_extern, next_span)
+                            : NULL;
+                        wasmicc_c_decl *nd = (wasmicc_c_decl *)wasmicc_arena_calloc(
+                            p.arena, 1u, sizeof(wasmicc_c_decl));
+                        nd->kind = WASMICC_CDECL_FUNC;
+                        nd->sym = nsym;
+                        nd->span = next_span;
+                        nd->params = next_params;
+                        nd->param_count = next_pcount;
+                        if (decl_count == decl_cap) {
+                            size_t nc = decl_cap == 0u ? 16u : decl_cap * 2u;
+                            wasmicc_c_decl **narr = (wasmicc_c_decl **)wasmicc_arena_alloc(
+                                p.arena, nc * sizeof(wasmicc_c_decl *));
+                            if (narr != NULL) {
+                                if (decl_count > 0u) memcpy(narr, decls, decl_count * sizeof(wasmicc_c_decl *));
+                                decls = narr;
+                                decl_cap = nc;
+                            }
+                        }
+                        if (decls != NULL) decls[decl_count++] = nd;
+                    } else {
+                        wasmicc_c_expr *init_expr = NULL;
+                        wasmicc_c_sym *gsym;
+                        wasmicc_c_decl *gd = (wasmicc_c_decl *)wasmicc_arena_calloc(
+                            p.arena, 1u, sizeof(wasmicc_c_decl));
+                        if (match_punct(&p, WASMICC_CPUNCT_ASSIGN)) {
+                            init_expr = parse_initializer(&p, &next_ty);
+                        }
+                        gsym = next_name != NULL
+                            ? insert_sym(&p, next_name, next_ty, WASMICC_CSYM_GLOBAL, is_static, is_extern, next_span)
+                            : NULL;
+                        gd->kind = WASMICC_CDECL_GLOBAL_VAR;
+                        gd->sym = gsym;
+                        gd->span = next_span;
+                        gd->init = init_expr;
+                        if (decl_count == decl_cap) {
+                            size_t nc = decl_cap == 0u ? 16u : decl_cap * 2u;
+                            wasmicc_c_decl **narr = (wasmicc_c_decl **)wasmicc_arena_alloc(
+                                p.arena, nc * sizeof(wasmicc_c_decl *));
+                            if (narr != NULL) {
+                                if (decl_count > 0u) memcpy(narr, decls, decl_count * sizeof(wasmicc_c_decl *));
+                                decls = narr;
+                                decl_cap = nc;
+                            }
+                        }
+                        if (decls != NULL) decls[decl_count++] = gd;
+                    }
                 }
                 expect_punct(&p, WASMICC_CPUNCT_SEMI, "expected ';' after prototype", "insert ';'");
             }

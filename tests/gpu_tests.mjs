@@ -275,12 +275,14 @@ int run_uc3(void) {
     assert.notEqual(rNative.status, 0, "LIB-GPU-26: native runner must refuse wasmicc_gpu");
     assert.ok(/gpu/i.test(rNative.stderr), `LIB-GPU-26: expected message naming gpu, got: ${rNative.stderr}`);
 
-    // 4. Playwright Chromium verification (WebGL2 + WebGPU if available)
+    // 4. Playwright Chrome/Chromium verification (WebGL2 + live Chrome WebGPU)
     const { server, baseUrl } = await startServer();
-    const browser = await chromium.launch({
-        headless: true,
-        args: ["--enable-unsafe-webgpu", "--use-gl=angle"],
-    });
+    let browser;
+    try {
+        browser = await chromium.launch({ channel: "chrome", headless: true });
+    } catch {
+        browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-webgpu", "--use-gl=angle"] });
+    }
     let webgpuInChrome = false;
     try {
         const page = await browser.newPage();
@@ -316,7 +318,7 @@ int run_uc3(void) {
             };
 
             const glRes = await runGl();
-            let wgpuRes = { available: false };
+            let wgpuRes = { available: false, error: null };
             if (navigator.gpu) {
                 try {
                     const ad = await navigator.gpu.requestAdapter();
@@ -333,10 +335,14 @@ int run_uc3(void) {
                             mem2 = inst3.exports.memory;
                             const r3 = inst3.exports.run_uc3();
                             gpu2.releaseAll();
-                            wgpuRes = { available: true, be2, r1, r3 };
+                            wgpuRes = { available: true, be2, r1, r3, error: null };
+                        } else {
+                            wgpuRes = { available: false, error: `init returned backend=${be2}` };
                         }
                     }
-                } catch {}
+                } catch (e) {
+                    wgpuRes = { available: false, error: String(e && e.stack ? e.stack : e) };
+                }
             }
             return { glRes, wgpuRes };
         });
@@ -349,7 +355,14 @@ int run_uc3(void) {
         assert.ok(res.glRes.greenTri[1] > 200 && res.glRes.greenTri[0] < 20, `WebGL2 greenTri=${res.glRes.greenTri}`);
         assert.ok(res.glRes.texBox[0] > 200 && res.glRes.texBox[1] > 200 && res.glRes.texBox[2] < 20, `WebGL2 texBox=${res.glRes.texBox}`);
         webgpuInChrome = Boolean(res.wgpuRes.available);
-        console.log(`[gpu] Chromium WebGL2 PASSED (red=${res.glRes.redBox}, green=${res.glRes.greenTri}, tex=${res.glRes.texBox}), Chrome WebGPU adapter=${webgpuInChrome}`);
+        if (res.wgpuRes.error) {
+            throw new Error(`Live Chrome WebGPU failed: ${res.wgpuRes.error}`);
+        }
+        assert.ok(webgpuInChrome, "Live Chrome WebGPU adapter must be available");
+        assert.equal(res.wgpuRes.be2, 1, "Live Chrome WebGPU backend == 1");
+        assert.equal(res.wgpuRes.r1, 1, "UC2 live Chrome WebGPU run_frame");
+        assert.equal(res.wgpuRes.r3, 1, "UC3 live Chrome WebGPU run_uc3");
+        console.log(`[gpu] Chromium WebGL2 PASSED (red=${res.glRes.redBox}, green=${res.glRes.greenTri}, tex=${res.glRes.texBox}), Chrome WebGPU adapter=${webgpuInChrome} (UC2=${res.wgpuRes.r1}, UC3=${res.wgpuRes.r3})`);
     } finally {
         await browser.close();
         server.close();

@@ -48,6 +48,7 @@ typedef struct wasmicc_pp {
 
     uint32_t include_depth;
     uint32_t macro_depth;
+    int32_t line_bias;
 
     wasmicc_if_frame if_stack[WASMICC_PP_MAX_IF_DEPTH];
     size_t if_depth;

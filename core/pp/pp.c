@@ -609,8 +609,10 @@ static int wasmicc_pp_expand_range(
         if (tok->kind == WASMICC_TOK_IDENT) {
             if (wasmicc_tok_is_ident_str(tok, "__LINE__")) {
                 wasmicc_loc loc = wasmicc_source_locate(pp->src, tok->span);
+                int32_t adj = (int32_t)loc.line + pp->line_bias;
+                uint32_t line_num = adj > 0 ? (uint32_t)adj : 1u;
                 char buf[16];
-                size_t len = wasmicc_fmt_u32_str(loc.line, buf);
+                size_t len = wasmicc_fmt_u32_str(line_num, buf);
                 wasmicc_tok t = *tok;
                 t.kind = WASMICC_TOK_INT_LIT;
                 t.text = wasmicc_arena_strndup(pp->arena, buf, len);
@@ -1772,8 +1774,27 @@ static int wasmicc_pp_process_file_internal(
                         wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, dir->span,
                             pos > plen ? ebuf : "#error directive", NULL);
                     }
+                } else if (wasmicc_tok_is_ident_str(dir, "line")) {
+                    wasmicc_tok_buf line_exp;
+                    memset(&line_exp, 0, sizeof(line_exp));
+                    line_exp.arena = pp->arena;
+                    if (wasmicc_pp_expand_range(pp, rest, rest_count, &line_exp) &&
+                        line_exp.count > 0u &&
+                        line_exp.items[0].kind == WASMICC_TOK_INT_LIT) {
+                        int32_t target = 0;
+                        uint32_t k;
+                        for (k = 0u; k < line_exp.items[0].text_len; ++k) {
+                            char ch = line_exp.items[0].text[k];
+                            if (ch < '0' || ch > '9') break;
+                            target = target * 10 + (int32_t)(ch - '0');
+                        }
+                        if (target > 0) {
+                            wasmicc_loc dir_loc = wasmicc_source_locate(pp->src, dir->span);
+                            pp->line_bias = target - (int32_t)(dir_loc.line + 1u);
+                        }
+                    }
                 }
-                /* #line and unknown pragmas ignored for now. */
+                /* unknown pragmas ignored for now. */
             }
             continue;
         }
