@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
 import { wasmiccCreateHost, validateModuleImports, runMain } from "./wasmicc_host.mjs";

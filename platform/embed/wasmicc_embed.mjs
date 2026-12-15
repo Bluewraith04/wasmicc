@@ -207,19 +207,43 @@ self.onmessage = async (e) => {
     };
 }
 
+/** Fetches a URL; file: URLs are read from disk so the defaults also work in Node. */
+async function wasmiccFetch(fetchFn, url) {
+    const href = String(url);
+    if (href.startsWith("file:") && fetchFn === globalThis.fetch) {
+        const fsMod = "node:fs/promises";
+        const { readFile } = await import(/* @vite-ignore */ /* webpackIgnore: true */ fsMod);
+        const buf = await readFile(new URL(href));
+        return {
+            ok: true,
+            arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+            json: async () => JSON.parse(new TextDecoder().decode(buf)),
+        };
+    }
+    const resp = await fetchFn(href);
+    if (resp && resp.ok === false) throw new Error(`failed to fetch ${href}: ${resp.status}`);
+    return resp;
+}
+
 export async function wasmiccCreateCompiler(options = {}) {
     const fetchFn = options.fetchImpl || globalThis.fetch;
+    // With no compiler and no manifest given, use the files next to this module (the npm/CDN layout).
+    const useDefaults = !options.wasmBytes && !options.wasmUrl && !options.manifest && !options.manifestUrl;
+    const wasmUrl = options.wasmUrl ? String(options.wasmUrl)
+        : useDefaults ? new URL("./wasmicc.wasm", import.meta.url).href : null;
+    const manifestUrl = options.manifestUrl ? String(options.manifestUrl)
+        : useDefaults ? new URL("./packs/manifest.json", import.meta.url).href : null;
     let wasmBytes = options.wasmBytes ? new Uint8Array(options.wasmBytes) : null;
     if (!wasmBytes) {
-        if (!options.wasmUrl) throw new Error("wasmBytes or wasmUrl required");
-        wasmBytes = new Uint8Array(await (await fetchFn(options.wasmUrl)).arrayBuffer());
+        if (!wasmUrl) throw new Error("wasmBytes or wasmUrl required");
+        wasmBytes = new Uint8Array(await (await wasmiccFetch(fetchFn, wasmUrl)).arrayBuffer());
     }
 
     let manifest = options.manifest || null;
-    if (!manifest && options.manifestUrl) {
-        manifest = await (await fetchFn(options.manifestUrl)).json();
+    if (!manifest && manifestUrl) {
+        manifest = await (await wasmiccFetch(fetchFn, manifestUrl)).json();
     }
-    const baseUrl = options.baseUrl || (options.manifestUrl ? options.manifestUrl.replace(/[^/]+$/, "") : "");
+    const baseUrl = options.baseUrl || (manifestUrl ? manifestUrl.replace(/[^/]+$/, "") : "");
     const useWorker = Boolean(options.useWorker && typeof Worker !== "undefined" && typeof Blob !== "undefined");
     const engine = useWorker
         ? createWorkerEngine(wasmBytes)
@@ -233,7 +257,7 @@ export async function wasmiccCreateCompiler(options = {}) {
         if (!pack) {
             if (!entry) throw new Error(`unknown pack '${name}'`);
             const url = baseUrl ? `${baseUrl.replace(/\/packs\/$/, "/")}${entry.url}` : entry.url;
-            pack = await (await fetchFn(url)).json();
+            pack = await (await wasmiccFetch(fetchFn, url)).json();
         }
         await verifyPack(pack, entry);
         const decoded = {};
