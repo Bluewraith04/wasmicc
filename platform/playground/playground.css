@@ -107,6 +107,10 @@
 /* Status bar */
 .pg-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; padding: 7px 16px; background: var(--bar-bg); color: var(--bar-fg); font-family: var(--mono); font-size: 12px; }
 .pg-status-items { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.pg-status-right { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.pg-status-btn { padding: 0; border: none; background: none; color: inherit; font: inherit; opacity: 0.7; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.pg-status-btn:hover:not(:disabled) { opacity: 1; }
+.pg-status-btn:disabled { text-decoration: none; cursor: default; }
 
 @media (max-width: 900px) {
     .pg { height: auto; }

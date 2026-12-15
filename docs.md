@@ -587,8 +587,8 @@ frame callbacks; it does not include the GPU hosts or `wasm_js.h`.
 - Every program runs in a Web Worker, so the page never freezes and Stop ends a program that
   never returns. Programs that draw get the canvas as an `OffscreenCanvas`.
 - Hot reload recompiles and reruns a moment after each edit. Export as HTML downloads the program
-  as one file. Work offline caches the compiler, every pack and the examples; the compiler and
-  the packs C needs are also cached on the first visit.
+  as one file. "Work offline", in the status bar, caches the compiler, every pack and the
+  examples; the compiler and the packs C needs are also cached on the first visit.
 - Examples: hello world, reading input, structs and pointers, a bouncing ball (`wasm_gfx.h`),
   decoding a PNG with the unmodified `stb_image.h`, a SIMD loop (`-msimd128`) and a WebGPU
   triangle (`-lwebgpu`).
