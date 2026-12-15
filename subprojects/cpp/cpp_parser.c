@@ -2556,8 +2556,17 @@ static wasmicc_cpp_expr *parse_lambda(cpp_parser *p, wasmicc_span sp)
     }
     wasmicc_cpp_type_layout_class(p->arena, cls);
 
-    ft = wasmicc_cpp_type_func(p->arena, ret_ty, ptypes, pcount, 0, 1);
-    opm = (wasmicc_cpp_method *)wasmicc_arena_calloc(p->arena, 1u, sizeof(wasmicc_cpp_method));
+    {
+        /* The function type keeps the parameter array, so it must outlive this frame. */
+        const wasmicc_cpp_type **pt_copy = NULL;
+        if (pcount > 0u) {
+            pt_copy = (const wasmicc_cpp_type **)wasmicc_arena_alloc(
+                p->arena, pcount * sizeof(const wasmicc_cpp_type *));
+            if (pt_copy != NULL) memcpy(pt_copy, ptypes, pcount * sizeof(const wasmicc_cpp_type *));
+        }
+        ft = wasmicc_cpp_type_func(p->arena, ret_ty, pt_copy, pcount, 0, 1);
+    }
+    opm =(wasmicc_cpp_method *)wasmicc_arena_calloc(p->arena, 1u, sizeof(wasmicc_cpp_method));
     if (opm != NULL) {
         opm->name = "operator()";
         opm->mangled_name = wasmicc_cpp_mangle(
