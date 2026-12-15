@@ -13,6 +13,6 @@ compile_commands.json
 *.wasm
 tests/fixtures/c-testsuite/
 AGENTS.md
-tests/browser_deps/
+tests/browser_deps/node_modules/
 platform/bindings/target/
 platform/bindings/Cargo.lock

@@ -497,8 +497,24 @@ node tests/harness.mjs          # everything: corpora, libc, linker, self-hostin
 node tests/feature_tests.mjs    # the feature suite only; add a filter, e.g. "c23" or "pp_"
 ```
 
-The harness needs `zig`, `wasm-tools` and Node on the path. The browser tests
-(`tests/browser_tests.mjs`) need Playwright in `tests/browser_deps/`.
+The harness needs `zig`, `wasm-tools` and Node on the path, and runs the c-testsuite cases only
+if `tests/fixtures/c-testsuite` has been cloned from
+[c-testsuite](https://github.com/c-testsuite/c-testsuite). The scripts find the compiler in
+`build/<platform>/<arch>/release/`; set `WASMICC_BIN_DIR` to use another folder.
+
+Browser tests need Playwright: `npm ci` and `npx playwright install chromium` in
+`tests/browser_deps/`. Then:
+
+```sh
+node tests/platform_tests.mjs   # Rust bindings (needs cargo), lab and service worker in Chromium
+node tests/browser_tests.mjs    # embed API in Chromium
+node tests/gpu_tests.mjs        # GPU and WebGPU; needs a real GPU and Chrome (not run in CI)
+node tests/webgpu_tests.mjs
+```
+
+CI (`.github/workflows/ci.yml`) runs on Windows: the native build with warnings as errors, the
+guardrails, the packs, the harness, the platform and browser tests, and a CMake build with MSVC.
+It does not run the GPU tests. Linux and macOS are not tested yet.
 
 Rules for contributions:
 
@@ -523,6 +539,6 @@ update this file in the same change.
 - `math.h` transcendental functions: about 12 significant digits.
 - Hello world programs are larger than they should be (about 6–17 KB).
 - Large files compile slowly (`stb_image.h`: about a quarter of a second).
-- Browser testing has covered Chrome only.
+- Browser testing has covered Chrome only. CI runs on Windows only.
 - The runner is a Node/Bun script, not a native binary.
 - The lab is C only, compiles `main.c` only, and must be served from a site root.
