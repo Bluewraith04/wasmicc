@@ -510,11 +510,13 @@ node tests/platform_tests.mjs   # Rust bindings (needs cargo), lab and service w
 node tests/browser_tests.mjs    # embed API in Chromium
 node tests/gpu_tests.mjs        # GPU and WebGPU; needs a real GPU and Chrome (not run in CI)
 node tests/webgpu_tests.mjs
+node tests/sanitizer_tests.mjs  # GCC or Clang ASan + UBSan build, run over every test program (set CC)
 ```
 
-CI (`.github/workflows/ci.yml`) runs on Windows: the native build with warnings as errors, the
-guardrails, the packs, the harness, the platform and browser tests, and a CMake build with MSVC.
-It does not run the GPU tests. Linux and macOS are not tested yet.
+CI (`.github/workflows/ci.yml`) runs on Windows (zig cc), Linux (GCC) and macOS on Apple silicon
+(Apple Clang). Each job builds with warnings as errors, then runs the guardrails, the packs, the
+harness, the platform and browser tests, and a CMake build. A separate Linux job runs the
+sanitizer check. CI does not run the GPU tests.
 
 Rules for contributions:
 
@@ -539,6 +541,6 @@ update this file in the same change.
 - `math.h` transcendental functions: about 12 significant digits.
 - Hello world programs are larger than they should be (about 6–17 KB).
 - Large files compile slowly (`stb_image.h`: about a quarter of a second).
-- Browser testing has covered Chrome only. CI runs on Windows only.
+- Browser testing has covered Chrome only.
 - The runner is a Node/Bun script, not a native binary.
 - The lab is C only, compiles `main.c` only, and must be served from a site root.
