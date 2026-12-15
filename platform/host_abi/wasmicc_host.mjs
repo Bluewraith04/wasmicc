@@ -139,6 +139,9 @@ export function wasmiccCreateHost(options = {}) {
             canvas.width = w;
             canvas.height = h;
         }
+        if (options.onResize) {
+            options.onResize(w, h);
+        }
         return 0;
     };
 
@@ -529,12 +532,17 @@ export function startFrameLoop(instance, host, options = {}) {
     return { stop: () => end({ status: 0, stopped: true }), done };
 }
 
-/** Feeds keyboard and pointer events on an element (usually the canvas) to wasm_input.h; returns a detach function. */
-export function wasmiccAttachInput(element, host) {
+/**
+ * Feeds keyboard and pointer events on an element (usually the canvas) to wasm_input.h; returns a detach function.
+ * host only needs pushEvent(type, a, b), so it can forward events to a worker. options.size() gives the
+ * canvas size in pixels when the element cannot (a canvas handed to a worker with transferControlToOffscreen).
+ */
+export function wasmiccAttachInput(element, host, options = {}) {
     const pos = (e) => {
         const r = element.getBoundingClientRect();
-        const sx = element.width && r.width ? element.width / r.width : 1;
-        const sy = element.height && r.height ? element.height / r.height : 1;
+        const [w, h] = options.size ? options.size() : [element.width, element.height];
+        const sx = w && r.width ? w / r.width : 1;
+        const sy = h && r.height ? h / r.height : 1;
         return [Math.round((e.clientX - r.left) * sx), Math.round((e.clientY - r.top) * sy)];
     };
     const handlers = {

@@ -183,6 +183,7 @@ function pageHtml({ title, pages, page, body }) {
   <meta name="description" content="wasmicc: a small C compiler that runs in the browser and compiles C to WebAssembly.">
   ${THEME_BOOT}
   <link rel="stylesheet" href="assets/site.css">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 </head>
 <body>
   <header class="site-header">
@@ -324,7 +325,8 @@ export function buildSite() {
     fs.rmSync(OUT, { recursive: true, force: true });
     fs.mkdirSync(path.join(OUT, "assets"), { recursive: true });
     for (const p of pages) fs.writeFileSync(path.join(OUT, p.file), p.html);
-    for (const f of ["site.css", "theme.js", "highlight.mjs"]) fs.copyFileSync(path.join(SITE_SRC, f), path.join(OUT, "assets", f));
+    for (const f of ["site.css", "theme.js", "highlight.mjs", "favicon.svg"]) fs.copyFileSync(path.join(SITE_SRC, f), path.join(OUT, "assets", f));
+    copyDir(path.join(SITE_SRC, "fonts"), path.join(OUT, "assets", "fonts"));
 
     // The compiler, packs and host files: the same files the npm package ships.
     copyDir(path.join(packageDir, "dist"), path.join(OUT, "wasmicc"));

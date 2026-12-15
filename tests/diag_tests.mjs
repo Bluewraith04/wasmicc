@@ -24,7 +24,7 @@ export async function runDiagTests({ WASMICC, OUT_DIR, fail }) {
         const res = spawnSync(WASMICC, [p, "-o", path.join(OUT_DIR, "diag_macro_bt.wasm")], { encoding: "utf8" });
         if (res.status === 0) {
             fail("diag_macro_bt: expected failure");
-        } else if (!res.stderr.includes(":3:12: error: undeclared identifier") ||
+        } else if (!res.stderr.includes(":3:12: error: use of undeclared identifier 'unknown_sym'") ||
                    !res.stderr.includes(":1:27: note: expanded from macro defined here")) {
             fail(`diag_macro_bt: expected use site :3:12 and def site :1:27 note, got:\n${res.stderr}`);
         }
@@ -121,6 +121,36 @@ int ok_all_paths(int cond) {
 _Noreturn void ok_noreturn(void) {
     __builtin_trap();
 }
+void exit(int);
+int ok_else_returns(int k) {
+    int w;
+    if (k == 1) w = 8;
+    else if (k == 4) w = 2;
+    else return -1;
+    return w;
+}
+int ok_forever(int n) {
+    for (;;) { if (n > 9) return n; ++n; }
+}
+int ok_while_one(int n) {
+    while (1) { if (n-- == 0) return 3; }
+}
+int ok_exit_end(int n) {
+    if (n) return 1;
+    exit(2);
+}
+int ok_switch_all(int n) {
+    switch (n) { case 0: return 1; default: return 2; }
+}
+int bad_loop_break(int n) {
+    for (;;) { if (n) break; }
+}
+int bad_switch_no_default(int n) {
+    switch (n) { case 0: return 1; case 1: return 2; }
+}
+int bad_switch_break(int n) {
+    switch (n) { case 0: break; default: return 2; }
+}
 `,
             "utf8"
         );
@@ -129,11 +159,11 @@ _Noreturn void ok_noreturn(void) {
             fail(`diag_warnings: expected compilation to succeed with warnings, got status=${res.status}\n${res.stderr}`);
         } else {
             const addrWarns = countSubstr(res.stderr, "warning: returning address of local variable");
-            const uninitWarns = countSubstr(res.stderr, "warning: variable is uninitialized when used here");
+            const uninitWarns = countSubstr(res.stderr, "warning: variable 'u' is uninitialized when used here");
             const retWarns = countSubstr(res.stderr, "warning: non-void function does not return a value in all control paths");
             if (addrWarns !== 2) fail(`diag_warnings: expected 2 local-addr warnings, got ${addrWarns}\n${res.stderr}`);
             if (uninitWarns !== 1) fail(`diag_warnings: expected 1 uninit warning, got ${uninitWarns}\n${res.stderr}`);
-            if (retWarns !== 1) fail(`diag_warnings: expected 1 missing-return warning, got ${retWarns}\n${res.stderr}`);
+            if (retWarns !== 4) fail(`diag_warnings: expected 4 missing-return warnings, got ${retWarns}\n${res.stderr}`);
         }
     }
 }

@@ -5,13 +5,13 @@
 //
 //   1. Create the compiler once:          wasmiccCreateCompiler()
 //   2. Compile the project on every Run:  compiler.compile({ files, args })
-//   3. Run the result:                    wasmiccCreateHost() + runMain(), then startFrameLoop()
-//                                         for programs that draw with sys_on_frame()
+//   3. Run the result:                    runner.worker.mjs: wasmiccCreateHost() + runMain(), then
+//                                         startFrameLoop() for programs that draw with sys_on_frame()
 //
 // All URLs are relative to this file, so the site works at a domain root or under a sub-path
 // (for example https://<user>.github.io/wasmicc/playground/).
 import { wasmiccCreateCompiler, exportStandaloneHtml } from "../wasmicc/wasmicc_embed.mjs";
-import { wasmiccCreateHost, runMain, startFrameLoop, wasmiccAttachInput } from "../wasmicc/wasmicc_host.mjs";
+import { wasmiccAttachInput } from "../wasmicc/wasmicc_host.mjs";
 import { wasmicc_vfs } from "./vfs.mjs";
 import { createEditor } from "./editor.mjs";
 import { EXAMPLES } from "./examples.mjs";
@@ -78,14 +78,12 @@ async function compileProject() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Running programs.
+// Running programs. Every program runs in a Worker (runner.worker.mjs), so a program that never
+// ends cannot freeze the page and Stop always works.
 
 let stopCurrent = () => {};
 
-/**
- * Runs a compiled program. Programs that draw (wasm_gfx.h, wasm_gpu.h, webgpu.h) run on the page
- * so they can use the canvas; all others run in a Worker, so Stop can end an endless loop.
- */
+/** Runs a compiled program; resolves to { status, stopped?, trap?, ms, memory?, sp? }. */
 async function runProgram(wasmBytes, out) {
     stopCurrent();
     const mod = await WebAssembly.compile(wasmBytes);
@@ -94,108 +92,56 @@ async function runProgram(wasmBytes, out) {
     const wantMemory = /(^|\s)-g(?!0)\S*/.test(settings.flags);
     showTab("canvas", draws);
     showTab("memory", wantMemory);
-    return draws ? runOnPage(mod, imports, out, wantMemory) : runInWorker(wasmBytes, out, wantMemory);
-}
 
-function runInWorker(wasmBytes, out, wantMemory) {
+    const worker = new Worker(new URL("./runner.worker.mjs", import.meta.url), { type: "module" });
+    let canvas = null, offscreen = null, detachInput = () => {};
+    let size = [320, 240];
+    if (draws) {
+        // A fresh canvas per run: a canvas that has given out a 2D context cannot give a WebGPU one.
+        // The worker draws to it through an OffscreenCanvas; the page keeps the element.
+        canvas = document.createElement("canvas");
+        canvas.id = "canvas";
+        canvas.width = size[0];
+        canvas.height = size[1];
+        canvas.tabIndex = 0;
+        $("canvas-slot").replaceChildren(canvas);
+        selectTab("canvas");
+        offscreen = canvas.transferControlToOffscreen();
+        // wasmicc: wasmiccAttachInput only needs pushEvent, so events can be posted to the worker.
+        detachInput = wasmiccAttachInput(canvas, { pushEvent: (...args) => worker.postMessage({ type: "input", args }) }, { size: () => size });
+    }
+
     return new Promise((resolve) => {
-        const worker = new Worker(new URL("./runner.worker.mjs", import.meta.url), { type: "module" });
-        let finished = false;
+        let finished = false, killTimer = 0;
         const finish = (result) => {
             if (finished) return;
             finished = true;
+            clearTimeout(killTimer);
             worker.terminate();
+            detachInput();
             stopCurrent = () => {};
             resolve(result);
         };
-        stopCurrent = () => finish({ status: null, stopped: true });
+        // Stop asks the worker to end its frame loop, which keeps the memory for the Memory tab.
+        // A program busy inside main cannot answer, so the worker is ended after a short wait.
+        stopCurrent = () => {
+            worker.postMessage({ type: "stop" });
+            if (!killTimer) killTimer = setTimeout(() => finish({ status: null, stopped: true }), 300);
+        };
         out.running(stopCurrent);
         worker.onmessage = ({ data }) => {
             if (data.type === "stdout" || data.type === "stderr") out.write(data.text, data.type);
-            else if (data.type === "exit") finish({ status: data.status, ms: data.ms, memory: data.memory, sp: data.sp });
+            else if (data.type === "resize") size = [data.w, data.h];
+            else if (data.type === "exit") finish({ status: data.status, stopped: data.stopped, ms: data.ms, memory: data.memory, sp: data.sp });
             else if (data.type === "trap") finish({ status: null, trap: data.message, ms: data.ms, memory: data.memory, sp: data.sp });
         };
         worker.onerror = (e) => finish({ status: null, trap: e.message || "the runner failed to start" });
         // wasmicc: the program's stdin is the text of the stdin box, read from the start.
-        worker.postMessage({ wasm: wasmBytes, stdin: settings.stdin, wantMemory });
+        worker.postMessage({ type: "run", wasm: wasmBytes, stdin: settings.stdin, wantMemory, canvas: offscreen },
+            offscreen ? [offscreen] : []);
     });
 }
 
-async function runOnPage(mod, imports, out, wantMemory) {
-    // A fresh canvas per run: a canvas that has given out a 2D context cannot give a WebGPU one.
-    const canvas = document.createElement("canvas");
-    canvas.id = "canvas";
-    canvas.width = 320;
-    canvas.height = 240;
-    canvas.tabIndex = 0;
-    $("canvas-slot").replaceChildren(canvas);
-    selectTab("canvas");
-
-    // wasmicc: the host provides the imports a program uses: stdout, stdin, clocks, storage,
-    // the 2D canvas of wasm_gfx.h and keyboard/pointer input.
-    const host = wasmiccCreateHost({
-        stdin: settings.stdin,
-        canvas: imports.has("wasmicc_gfx") ? canvas : null,
-        onStdout: (t) => out.write(t, "stdout"),
-        onStderr: (t) => out.write(t, "stderr"),
-    });
-    const importObject = host.importObject;
-    let instance = null;
-    // wasmicc: the GPU libraries have their own hosts, loaded only when a program needs them.
-    if (imports.has("wasmicc_gpu")) {
-        const { wasmiccCreateGpuHost } = await import("../wasmicc/wasmicc_gpu.mjs");
-        const gpu = wasmiccCreateGpuHost({
-            canvas, getMemory: () => instance?.exports.memory, getTable: () => instance?.exports.__indirect_function_table,
-            onStderr: (t) => out.write(t, "stderr"),
-        });
-        await gpu.init();
-        importObject.wasmicc_gpu = gpu.imports;
-    }
-    if (imports.has("wasmicc_webgpu")) {
-        const { wasmiccCreateWebGpuHost } = await import("../wasmicc/wasmicc_webgpu.mjs");
-        const wgpu = wasmiccCreateWebGpuHost({
-            canvas, resolveCanvas: (sel) => document.querySelector(sel),
-            getMemory: () => instance?.exports.memory, getTable: () => instance?.exports.__indirect_function_table,
-        });
-        importObject.wasmicc_webgpu = wgpu.imports;
-    }
-    const detachInput = wasmiccAttachInput(canvas, host);
-
-    const t0 = performance.now();
-    let status;
-    try {
-        instance = await WebAssembly.instantiate(mod, importObject);
-        host.bindMemory(instance.exports.memory);
-        // wasmicc: runMain calls main, runs atexit handlers and flushes stdout; exit() inside
-        // the program ends it with that status.
-        status = runMain(instance);
-    } catch (err) {
-        detachInput();
-        return { status: null, trap: String(err?.message || err), ms: performance.now() - t0, ...memorySnapshot(instance, wantMemory) };
-    }
-    const ms = performance.now() - t0;
-
-    // wasmicc: a program that called sys_on_frame(fn) keeps running after main returns;
-    // startFrameLoop calls fn once per animation frame until it stops.
-    if (host.getFrameCallbackIndex() <= 0) {
-        detachInput();
-        return { status, ms, ...memorySnapshot(instance, wantMemory) };
-    }
-    const loop = startFrameLoop(instance, host);
-    stopCurrent = () => loop.stop();
-    out.running(stopCurrent);
-    const result = await loop.done;
-    stopCurrent = () => {};
-    detachInput();
-    if (result.error) return { status: null, trap: String(result.error.message || result.error), ms, ...memorySnapshot(instance, wantMemory) };
-    return { status: result.stopped ? null : result.status, stopped: result.stopped, ms, ...memorySnapshot(instance, wantMemory) };
-}
-
-function memorySnapshot(instance, wantMemory) {
-    const ex = instance?.exports;
-    if (!wantMemory || !ex?.memory) return {};
-    return { memory: new Uint8Array(ex.memory.buffer.slice(0)), sp: ex.__stack_pointer ? ex.__stack_pointer.value >>> 0 : -1 };
-}
 
 // ---------------------------------------------------------------------------------------------
 // The page: editor, files, examples, tabs, output and the status bar.

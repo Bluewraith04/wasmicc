@@ -1,5 +1,12 @@
 /* wasmicc site: colours, type and the docs page layout. The playground adds playground.css on top. */
 
+/* Inter and JetBrains Mono (SIL Open Font License 1.1; see fonts/LICENSE-*.txt), Latin subset,
+   variable weight. Characters outside the subset fall back to the system fonts listed below. */
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(fonts/inter-latin.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-style: italic; font-weight: 100 900; font-display: swap; src: url(fonts/inter-latin-italic.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url(fonts/jetbrains-mono-latin.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: italic; font-weight: 100 800; font-display: swap; src: url(fonts/jetbrains-mono-latin-italic.woff2) format("woff2"); }
+
 :root {
     --bg: #fafaf9; --fg: #0a0a0a; --muted: #525252; --faint: #737373;
     --line: #e5e5e5; --line2: #d4d4d4; --surface: #efefed; --code: #f3f3f1;

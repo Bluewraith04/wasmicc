@@ -76,17 +76,14 @@ Around the compilers ship:
 - an optional power pack with SIMD and GPU libraries;
 - an experimental C++ standard library for `wasmicc++`.
 
-> **The C toolchain is about 120 KB gzipped.** Adding C++ brings it to about 160 KB.
-
 ### What makes it different
 
 <!-- features -->
 - **No dialect.** wasmicc accepts ISO C and a short, listed set of GCC and Clang extensions.
   Standard C you write here builds unchanged with GCC or Clang.
-- **Checked against Clang.** 283 checks compile each program with wasmicc and with Clang and
-  compare the output. Every C99, C11, C23, preprocessor, C library and command-line check passes.
-  What does not work is listed by name, and the suite fails if a listed limitation starts working.
-  The public c-testsuite passes 207 of 220.
+- **Checked against Clang.** The tests compile each program with wasmicc and with Clang and
+  compare the output. What does not work is listed by name, and the tests fail if a listed
+  limitation starts working, so the list stays accurate.
 - **GCC and Clang flags.** Accepts the flags build scripts commonly pass: `-c`, `-o`, `-I`, `-D`,
   `-std=`, `-O*`, `-W*`, `-g`, `-E`, `-M` and friends, `--sysroot`, `--target=wasm32`. Flags that
   mean nothing for WebAssembly are accepted and do nothing. Any other unknown flag is an error that
@@ -94,10 +91,9 @@ Around the compilers ship:
 - **Clang-compatible output.** Struct layout, padding, bitfields and the stack pointer follow the
   wasm32 C ABI Clang uses. The import and export macros in `<wasmicc.h>` expand to Clang's own
   attributes.
-- **Small.** The C compiler is 60 KB gzipped. An empty program is 53 bytes; a hello world with
-  `puts` is about 6 KB.
-- **Fast to compile.** A 300-line program compiles in 4–10 ms with the browser build. That is fast
-  enough to recompile on every change.
+- **Small.** The compiler and the C library are small enough to load with a web page, and programs
+  contain only the code they use.
+- **Fast to compile.** Fast enough to recompile on every change in the browser.
 - **Errors written for people.** Diagnostics point at the file, line and column, and suggest a fix
   where there is a likely one. The browser API also returns them as structured data, so editors can
   mark them.
@@ -123,8 +119,9 @@ source files -> preprocessor -> C or C++ frontend -> lowering -> WebAssembly wri
   loader that the host supplies: memory or the browser's private file system in a page, the real
   disk on the command line.
 - There is no large optimizer. wasmicc does cheap work (constant folding, keeping simple locals out
-  of memory, removing unused code and data) and leaves the rest to the WebAssembly engine. On the
-  benchmark set the output runs on average about 2.5 times slower than GCC/Clang `-O2` native code.
+  of memory, removing unused code and data) and leaves the rest to the WebAssembly engine, so
+  programs run slower than optimized native code. [Sizes and speed](#12-sizes-and-speed) has the
+  measurements.
 - Locals whose address is never taken live in WebAssembly locals. Everything else lives on a stack
   in linear memory, which grows down toward address 0, so a stack overflow traps instead of
   corrupting data.
@@ -351,13 +348,10 @@ with wasmicc and with Clang (`zig cc` / `zig c++`) and compares the output. A ch
 - **difference** — a deliberate, documented difference from Clang;
 - **reject** — must be refused with an error.
 
-Current totals: 283 checks; 179 supported, 94 limitations, 1 difference, 9 rejects. The full
-list, with notes, is in `tests/feature_corpus_c.mjs`, `tests/feature_corpus_cpp.mjs` and
+The full list, with notes, is in `tests/feature_corpus_c.mjs`, `tests/feature_corpus_cpp.mjs` and
 `tests/feature_corpus_cli.mjs`. Run `node tests/feature_tests.mjs` to see it.
 
 ### C
-
-All C99, C11, C23, preprocessor, C library and command-line checks pass.
 
 - **C99:** designated initializers, compound literals, flexible array members, bitfields (Clang
   layout), structs passed and returned by value, K&R definitions, `goto` (any control flow),
@@ -382,16 +376,17 @@ All C99, C11, C23, preprocessor, C library and command-line checks pass.
   which become single WebAssembly instructions.
 - **Not supported:** `_Complex` (clear error), inline `asm` (clear error), `setjmp`/`longjmp`.
 - **Difference from Clang:** `long double` is 64-bit (Clang uses 128-bit on wasm32).
-- **Conformance:** the public [c-testsuite](https://github.com/c-testsuite/c-testsuite) passes 207
-  of 220. The 13 skipped: 00124, 00199, 00201, 00205, 00206, 00209, 00211, 00212 and 00218
-  (function-pointer declarators, `goto` into a nested block, a macro rescan case, brace elision,
-  run-time edge cases), and 00210, 00213, 00214, 00216 (GNU extensions).
+- **Conformance:** the tests also run the public
+  [c-testsuite](https://github.com/c-testsuite/c-testsuite). Tests 00124, 00199, 00201, 00205,
+  00206, 00209, 00211, 00212 and 00218 are skipped because they fail (function-pointer
+  declarators, `goto` into a nested block, a macro rescan case, brace elision, run-time edge
+  cases). Tests 00210, 00213, 00214 and 00216 are skipped because they use GNU extensions.
 
 ### C++ (experimental)
 
-`wasmicc++` builds and keeps C output identical, but C++ is not usable yet. Of 90 C++ language and
-library checks, 3 pass: `extern "C"`, `do`/`while` with `break`/`continue`, and chained calls through
-`const` member functions. The other 87 are listed with a cause:
+`wasmicc++` builds and keeps C output identical, but C++ is not usable yet. Only `extern "C"`,
+`do`/`while` with `break`/`continue`, and chained calls through `const` member functions work.
+Everything else in the C++ checks is listed with a cause:
 
 - not parsed yet: namespaces, references, most class member syntax, templates, lambdas,
   `constexpr`, `static_assert`, `enum class`, casts, raw strings, and some operators such as `%=`;
@@ -400,7 +395,7 @@ library checks, 3 pass: `extern "C"`, `do`/`while` with `break`/`continue`, and 
 - crashes at run time in the standard containers;
 - missing `<cstdio>` and `<charconv>`.
 
-The C++ standard library headers (47, including `vector`, `string`, `map`, `iostream`) are built
+The C++ standard library headers (including `vector`, `string`, `map`, `iostream`) are built
 into `wasmicc++`, but none of the library checks pass yet. A generated table of every C++ check is
 written to `build/dist/cpp_limitations.md` by `node scripts/gen_cpp_limitations.mjs`.
 
@@ -565,7 +560,14 @@ const result = await loop.done;                // { status } when the program st
 `wasmiccAttachInput(canvas, host)` feeds keyboard and pointer events on the canvas to
 `wasm_input.h`. The GPU hosts are separate modules: `wasmiccCreateGpuHost` (`wasm_gpu.h`) and
 `wasmiccCreateWebGpuHost` (`webgpu.h`); add their `imports` to the import object as
-`wasmicc_gpu` and `wasmicc_webgpu`. `platform/playground/app.mjs` shows all of this in use.
+`wasmicc_gpu` and `wasmicc_webgpu`.
+
+To keep the page responsive, run the program in a Web Worker. Hand the canvas over with
+`canvas.transferControlToOffscreen()` and pass the result to the host as `canvas`. The host's
+`onResize(w, h)` option reports the canvas size. On the page, call
+`wasmiccAttachInput(canvas, { pushEvent: (...args) => worker.postMessage(args) }, { size: () => [w, h] })`
+and call `host.pushEvent(...args)` in the worker. `platform/playground/app.mjs` and
+`runner.worker.mjs` show all of this in use.
 
 `exportStandaloneHtml({ title, wasmBytes, entry, stdin })` returns one HTML file that contains
 the program and runs when opened from disk. It supports the C library and `wasm_gfx.h`, including
@@ -582,8 +584,8 @@ frame callbacks; it does not include the GPU hosts or `wasm_js.h`.
 - The flags box takes any `wasmicc` flags. The stdin box is the program's input.
 - Output, Diagnostics (click one to jump to it), Canvas (shown when the program draws) and Memory
   (shown with `-g`: memory size, stack pointer and a hex view after the run).
-- Programs that do not draw run in a Web Worker, so Stop ends a program that never returns.
-  Programs that draw run on the page; one that never returns from `main` freezes the tab.
+- Every program runs in a Web Worker, so the page never freezes and Stop ends a program that
+  never returns. Programs that draw get the canvas as an `OffscreenCanvas`.
 - Hot reload recompiles and reruns a moment after each edit. Export as HTML downloads the program
   as one file. Work offline caches the compiler, every pack and the examples; the compiler and
   the packs C needs are also cached on the first visit.
@@ -597,10 +599,13 @@ frame callbacks; it does not include the GPU hosts or `wasm_js.h`.
 
 ```
 index.html, <section>.html   this file, one page per section
-assets/                      site.css, theme.js, highlight.mjs
+assets/                      site.css, theme.js, highlight.mjs, fonts/
 playground/                  the playground
 wasmicc/                     the npm package's dist/ folder: compiler, packs, host files
 ```
+
+The site ships its own fonts, Inter and JetBrains Mono (Latin subset), in `platform/site/fonts/`
+with their licenses (SIL Open Font License 1.1). It loads nothing from other sites.
 
 Every URL in the site is relative, so it works at a domain root or under a sub-path such as
 `https://<user>.github.io/wasmicc/`. To try it locally:
@@ -683,7 +688,7 @@ Compile speed, with the browser build: loading the compiler takes under 5 ms; a 
 compiles in 4–10 ms; `stb_image.h` takes 220–285 ms; throughput is about 41,000–52,000 lines per
 second.
 
-Run-time speed: on the benchmark set, generated code is on average about 2.5 times slower than
+Run-time speed: on the benchmark set, generated code is on average about 2 to 3 times slower than
 GCC/Clang `-O2` native code (copy-heavy code is slower than that).
 
 ---
@@ -758,4 +763,4 @@ update this file in the same change.
 - Large files compile slowly (`stb_image.h`: about a quarter of a second).
 - Browser testing has covered Chrome only.
 - The runner is a Node/Bun script, not a native binary.
-- The playground is C only. A drawing program that never returns from `main` freezes the tab.
+- The playground is C only.

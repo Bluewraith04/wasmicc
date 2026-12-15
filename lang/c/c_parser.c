@@ -237,6 +237,120 @@ static wasmicc_c_sym *lookup_sym(const wasmicc_c_parser *p, const char *name)
     return NULL;
 }
 
+/* Edit distance between a and b (a swap of two neighbours counts as one edit), or limit + 1 if larger. */
+static size_t name_distance(const char *a, const char *b, size_t limit)
+{
+    size_t la = strlen(a), lb = strlen(b), i, j;
+    size_t rows[3][33];
+    if (la > 32u || lb > 32u) return limit + 1u;
+    if ((la > lb ? la - lb : lb - la) > limit) return limit + 1u;
+    for (j = 0u; j <= lb; ++j) rows[0][j] = j;
+    for (i = 1u; i <= la; ++i) {
+        size_t *cur = rows[i % 3u], *prev = rows[(i - 1u) % 3u], *prev2 = rows[(i + 1u) % 3u];
+        size_t best;
+        cur[0] = i;
+        best = i;
+        for (j = 1u; j <= lb; ++j) {
+            size_t v = prev[j - 1u] + (a[i - 1u] == b[j - 1u] ? 0u : 1u);
+            if (prev[j] + 1u < v) v = prev[j] + 1u;
+            if (cur[j - 1u] + 1u < v) v = cur[j - 1u] + 1u;
+            if (i > 1u && j > 1u && a[i - 1u] == b[j - 2u] && a[i - 2u] == b[j - 1u] && prev2[j - 2u] + 1u < v) {
+                v = prev2[j - 2u] + 1u;
+            }
+            cur[j] = v;
+            if (v < best) best = v;
+        }
+        if (best > limit) return limit + 1u;
+    }
+    return rows[la % 3u][lb];
+}
+
+/* The visible name closest to name (at most 2 edits, fewer for short names), or NULL. */
+static const char *similar_sym_name(const wasmicc_c_parser *p, const char *name)
+{
+    const wasmicc_c_scope *s;
+    const char *best = NULL;
+    size_t len = strlen(name);
+    size_t limit = len <= 2u ? 0u : len <= 5u ? 1u : 2u;
+    size_t best_d = limit + 1u;
+    if (limit == 0u) return NULL;
+    for (s = p->scope; s != NULL; s = s->parent) {
+        const wasmicc_c_sym_node *n;
+        for (n = s->syms; n != NULL; n = n->next) {
+            size_t d;
+            if (n->sym == NULL || n->sym->name == NULL || n->sym->name[0] == '_') continue;
+            d = name_distance(name, n->sym->name, limit);
+            if (d < best_d) {
+                best_d = d;
+                best = n->sym->name;
+            }
+        }
+    }
+    return best;
+}
+
+/* The standard header that declares a common library name, or NULL. */
+static const char *header_for_name(const char *name)
+{
+    static const char *const table[][2] = {
+        { "printf", "stdio.h" }, { "puts", "stdio.h" }, { "putchar", "stdio.h" }, { "scanf", "stdio.h" },
+        { "fprintf", "stdio.h" }, { "sprintf", "stdio.h" }, { "snprintf", "stdio.h" }, { "sscanf", "stdio.h" },
+        { "fgets", "stdio.h" }, { "fputs", "stdio.h" }, { "getchar", "stdio.h" }, { "fopen", "stdio.h" },
+        { "fclose", "stdio.h" }, { "fread", "stdio.h" }, { "fwrite", "stdio.h" }, { "stdin", "stdio.h" },
+        { "stdout", "stdio.h" }, { "stderr", "stdio.h" }, { "EOF", "stdio.h" }, { "FILE", "stdio.h" },
+        { "malloc", "stdlib.h" }, { "calloc", "stdlib.h" }, { "realloc", "stdlib.h" }, { "free", "stdlib.h" },
+        { "exit", "stdlib.h" }, { "atoi", "stdlib.h" }, { "strtol", "stdlib.h" }, { "strtod", "stdlib.h" },
+        { "rand", "stdlib.h" }, { "srand", "stdlib.h" }, { "qsort", "stdlib.h" }, { "abs", "stdlib.h" },
+        { "EXIT_SUCCESS", "stdlib.h" }, { "EXIT_FAILURE", "stdlib.h" },
+        { "strlen", "string.h" }, { "strcpy", "string.h" }, { "strncpy", "string.h" }, { "strcmp", "string.h" },
+        { "strncmp", "string.h" }, { "strcat", "string.h" }, { "strchr", "string.h" }, { "strstr", "string.h" },
+        { "memcpy", "string.h" }, { "memset", "string.h" }, { "memmove", "string.h" }, { "memcmp", "string.h" },
+        { "sqrt", "math.h" }, { "pow", "math.h" }, { "sin", "math.h" }, { "cos", "math.h" }, { "tan", "math.h" },
+        { "fabs", "math.h" }, { "floor", "math.h" }, { "ceil", "math.h" }, { "round", "math.h" },
+        { "exp", "math.h" }, { "log", "math.h" }, { "M_PI", "math.h" },
+        { "isdigit", "ctype.h" }, { "isalpha", "ctype.h" }, { "isspace", "ctype.h" }, { "toupper", "ctype.h" },
+        { "tolower", "ctype.h" }, { "assert", "assert.h" }, { "time", "time.h" }, { "clock", "time.h" },
+        { "bool", "stdbool.h" }, { "true", "stdbool.h" }, { "false", "stdbool.h" }, { "NULL", "stddef.h" },
+        { "size_t", "stddef.h" }, { "INT_MAX", "limits.h" }, { "INT_MIN", "limits.h" },
+    };
+    size_t i;
+    for (i = 0u; i < sizeof(table) / sizeof(table[0]); ++i) {
+        if (strcmp(table[i][0], name) == 0) return table[i][1];
+    }
+    return NULL;
+}
+
+/* Appends src to the fixed buffer dst (cap bytes); always NUL-terminated. */
+static void buf_append(char *dst, size_t cap, const char *src)
+{
+    size_t len = strlen(dst), n = strlen(src);
+    if (len + 1u >= cap) return;
+    if (n > cap - 1u - len) n = cap - 1u - len;
+    memcpy(dst + len, src, n);
+    dst[len + n] = '\0';
+}
+
+/* Reports an undeclared identifier by name, with a likely fix when there is one. */
+static void error_undeclared(wasmicc_c_parser *p, const wasmicc_tok *t)
+{
+    char msg[160] = "use of undeclared identifier '";
+    char fix[160] = "";
+    const char *hdr = header_for_name(t->text);
+    const char *near = hdr == NULL ? similar_sym_name(p, t->text) : NULL;
+    buf_append(msg, sizeof msg, t->text);
+    buf_append(msg, sizeof msg, "'");
+    if (hdr != NULL) {
+        buf_append(fix, sizeof fix, "#include <");
+        buf_append(fix, sizeof fix, hdr);
+        buf_append(fix, sizeof fix, "> declares it");
+    } else if (near != NULL) {
+        buf_append(fix, sizeof fix, "did you mean '");
+        buf_append(fix, sizeof fix, near);
+        buf_append(fix, sizeof fix, "'?");
+    }
+    error_at_tok(p, t, msg, fix[0] ? fix : NULL);
+}
+
 static wasmicc_c_sym *lookup_sym_local(const wasmicc_c_parser *p, const char *name)
 {
     wasmicc_c_sym_node *n;
@@ -1936,7 +2050,7 @@ static wasmicc_c_expr *parse_primary(wasmicc_c_parser *p)
             wasmicc_c_sym *sym = lookup_sym(p, t->text);
             advance(p);
             if (sym == NULL) {
-                error_at_tok(p, t, "undeclared identifier", NULL);
+                error_undeclared(p, t);
                 e->type = wasmicc_c_type_prim(WASMICC_CTYPE_INT);
             } else if (sym->kind == WASMICC_CSYM_ENUM_CONST) {
                 e->kind = WASMICC_CEXPR_INT_LIT;
@@ -2937,8 +3051,10 @@ static wasmicc_c_stmt *parse_stmt(wasmicc_c_parser *p)
 
 /* ---------- Semantic warnings pass (FR-DIAG-06) ---------- */
 
+static int stmt_always_returns(const wasmicc_c_tu *tu, const wasmicc_c_stmt *s);
 typedef struct wasmicc_warn_ctx {
     wasmicc_diag_list *diags;
+    const wasmicc_c_tu *tu;
     const wasmicc_c_sym *locals[256];
     uint8_t state[256]; /* 0 = uninit, 1 = init, 2 = warned */
     size_t count;
@@ -3009,9 +3125,13 @@ static void warn_check_expr(wasmicc_warn_ctx *w, const wasmicc_c_expr *e)
     case WASMICC_CEXPR_IDENT: {
         int idx = warn_find_local(w, e->as.ident.sym);
         if (idx >= 0 && w->state[idx] == 0u) {
-            wasmicc_diag_add(
-                w->diags, WASMICC_DIAG_WARNING, e->span,
-                "variable is uninitialized when used here", NULL);
+            char msg[160] = "variable '";
+            char fix[160] = "give '";
+            buf_append(msg, sizeof msg, e->as.ident.sym->name);
+            buf_append(msg, sizeof msg, "' is uninitialized when used here");
+            buf_append(fix, sizeof fix, e->as.ident.sym->name);
+            buf_append(fix, sizeof fix, "' a value where it is declared");
+            wasmicc_diag_add(w->diags, WASMICC_DIAG_WARNING, e->span, msg, fix);
             w->state[idx] = 2u;
         }
         break;
@@ -3115,16 +3235,23 @@ static void warn_check_stmt(wasmicc_warn_ctx *w, const wasmicc_c_stmt *s)
     }
     case WASMICC_CSTMT_IF: {
         uint8_t pre[256], after_then[256];
+        int then_ends;
         warn_check_expr(w, s->as.if_stmt.cond);
         if (w->count > 0u) memcpy(pre, w->state, w->count);
         warn_check_stmt(w, s->as.if_stmt.then_branch);
         if (w->count > 0u) memcpy(after_then, w->state, w->count);
+        /* A branch that never falls through (return, exit, ...) does not affect the state after the if. */
+        then_ends = stmt_always_returns(w->tu, s->as.if_stmt.then_branch);
         if (s->as.if_stmt.else_branch != NULL) {
+            int else_ends;
             if (w->count > 0u) memcpy(w->state, pre, w->count);
             warn_check_stmt(w, s->as.if_stmt.else_branch);
+            else_ends = stmt_always_returns(w->tu, s->as.if_stmt.else_branch);
             for (i = 0u; i < w->count; ++i) {
-                if (after_then[i] == 1u && w->state[i] == 1u) w->state[i] = 1u;
-                else if (after_then[i] == 2u || w->state[i] == 2u) w->state[i] = 2u;
+                if (after_then[i] == 2u || w->state[i] == 2u) w->state[i] = 2u;
+                else if (then_ends && !else_ends) { /* keep the else state */ }
+                else if (else_ends && !then_ends) w->state[i] = after_then[i];
+                else if (after_then[i] == 1u && w->state[i] == 1u) w->state[i] = 1u;
                 else w->state[i] = pre[i];
             }
         } else {
@@ -3189,27 +3316,119 @@ static void warn_check_stmt(wasmicc_warn_ctx *w, const wasmicc_c_stmt *s)
     }
 }
 
-static int stmt_always_returns(const wasmicc_c_stmt *s)
+/* True if s contains a break that leaves s itself (not one inside a nested loop or switch). */
+static int stmt_has_own_break(const wasmicc_c_stmt *s)
 {
     size_t i;
     if (s == NULL) return 0;
     switch (s->kind) {
-    case WASMICC_CSTMT_RETURN:
+    case WASMICC_CSTMT_BREAK:
         return 1;
     case WASMICC_CSTMT_BLOCK:
         for (i = 0u; i < s->as.block.count; ++i) {
-            if (stmt_always_returns(s->as.block.stmts[i])) return 1;
+            if (stmt_has_own_break(s->as.block.stmts[i])) return 1;
         }
         return 0;
     case WASMICC_CSTMT_IF:
-        return s->as.if_stmt.else_branch != NULL &&
-               stmt_always_returns(s->as.if_stmt.then_branch) &&
-               stmt_always_returns(s->as.if_stmt.else_branch);
+        return stmt_has_own_break(s->as.if_stmt.then_branch) || stmt_has_own_break(s->as.if_stmt.else_branch);
     case WASMICC_CSTMT_LABEL:
-        return stmt_always_returns(s->as.label_stmt.stmt);
+        return stmt_has_own_break(s->as.label_stmt.stmt);
+    case WASMICC_CSTMT_CASE:
+        return stmt_has_own_break(s->as.case_stmt.stmt);
+    default:
+        return 0; /* loops and switches own the breaks inside them */
+    }
+}
+
+/* True if s contains a default label belonging to this switch body. */
+static int stmt_has_default(const wasmicc_c_stmt *s)
+{
+    size_t i;
+    if (s == NULL) return 0;
+    switch (s->kind) {
+    case WASMICC_CSTMT_CASE:
+        return s->as.case_stmt.is_default || stmt_has_default(s->as.case_stmt.stmt);
+    case WASMICC_CSTMT_BLOCK:
+        for (i = 0u; i < s->as.block.count; ++i) {
+            if (stmt_has_default(s->as.block.stmts[i])) return 1;
+        }
+        return 0;
+    case WASMICC_CSTMT_LABEL:
+        return stmt_has_default(s->as.label_stmt.stmt);
+    case WASMICC_CSTMT_IF:
+        return stmt_has_default(s->as.if_stmt.then_branch) || stmt_has_default(s->as.if_stmt.else_branch);
+    default:
+        return 0;
+    }
+}
+
+/* True if e is a call to a function that never returns (exit, abort, or one declared _Noreturn). */
+static int expr_is_noreturn_call(const wasmicc_c_tu *tu, const wasmicc_c_expr *e)
+{
+    static const char *const names[] = { "exit", "abort", "_Exit", "quick_exit", "__builtin_unreachable", "__builtin_trap" };
+    const char *name;
+    size_t i;
+    if (e == NULL) return 0;
+    if (e->kind == WASMICC_CEXPR_BUILTIN_TRAP) return 1;
+    if (e->kind != WASMICC_CEXPR_CALL || e->as.call.callee == NULL ||
+        e->as.call.callee->kind != WASMICC_CEXPR_IDENT || e->as.call.callee->as.ident.sym == NULL) {
+        return 0;
+    }
+    name = e->as.call.callee->as.ident.sym->name;
+    if (name == NULL) return 0;
+    for (i = 0u; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (strcmp(name, names[i]) == 0) return 1;
+    }
+    for (i = 0u; tu != NULL && i < tu->decl_count; ++i) {
+        const wasmicc_c_decl *d = tu->decls[i];
+        if (d != NULL && d->is_noreturn && d->sym != NULL && d->sym->name != NULL && strcmp(d->sym->name, name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* True if control can never run off the end of s: it returns, traps, calls a noreturn function,
+   loops forever with no break, or is a switch with a default whose every path does one of these. */
+static int stmt_always_returns(const wasmicc_c_tu *tu, const wasmicc_c_stmt *s)
+{
+    size_t i;
+    int64_t v;
+    if (s == NULL) return 0;
+    switch (s->kind) {
+    case WASMICC_CSTMT_RETURN:
+        return 1;
+    case WASMICC_CSTMT_BLOCK: {
+        /* Code after a return is dead until a case or goto label makes it reachable again. */
+        int dead = 0;
+        for (i = 0u; i < s->as.block.count; ++i) {
+            const wasmicc_c_stmt *c = s->as.block.stmts[i];
+            if (c != NULL && (c->kind == WASMICC_CSTMT_CASE || c->kind == WASMICC_CSTMT_LABEL)) dead = 0;
+            if (!dead) dead = stmt_always_returns(tu, c);
+        }
+        return dead;
+    }
+    case WASMICC_CSTMT_IF:
+        return s->as.if_stmt.else_branch != NULL &&
+               stmt_always_returns(tu, s->as.if_stmt.then_branch) &&
+               stmt_always_returns(tu, s->as.if_stmt.else_branch);
+    case WASMICC_CSTMT_LABEL:
+        return stmt_always_returns(tu, s->as.label_stmt.stmt);
+    case WASMICC_CSTMT_CASE:
+        return stmt_always_returns(tu, s->as.case_stmt.stmt);
     case WASMICC_CSTMT_EXPR:
-        return s->as.expr_stmt.expr != NULL &&
-               s->as.expr_stmt.expr->kind == WASMICC_CEXPR_BUILTIN_TRAP;
+        return expr_is_noreturn_call(tu, s->as.expr_stmt.expr);
+    case WASMICC_CSTMT_WHILE:
+    case WASMICC_CSTMT_DO_WHILE:
+        return eval_const_expr(s->as.while_stmt.cond, &v) && v != 0 && !stmt_has_own_break(s->as.while_stmt.body);
+    case WASMICC_CSTMT_FOR:
+        return (s->as.for_stmt.cond == NULL || (eval_const_expr(s->as.for_stmt.cond, &v) && v != 0)) &&
+               !stmt_has_own_break(s->as.for_stmt.body);
+    case WASMICC_CSTMT_SWITCH:
+        /* Cases fall through to the next, so the body's end decides, unless a break leaves early. */
+        return stmt_has_default(s->as.switch_stmt.body) &&
+               !stmt_has_own_break(s->as.switch_stmt.body) &&
+               stmt_always_returns(tu, s->as.switch_stmt.body);
     default:
         return 0;
     }
@@ -3225,6 +3444,7 @@ static void check_tu_warnings(wasmicc_diag_list *diags, const wasmicc_c_tu *tu)
             wasmicc_warn_ctx w;
             memset(&w, 0, sizeof(w));
             w.diags = diags;
+            w.tu = tu;
             warn_check_stmt(&w, d->body);
             if (d->sym != NULL && d->sym->type != NULL &&
                 d->sym->type->kind == WASMICC_CTYPE_FUNC &&
@@ -3232,7 +3452,7 @@ static void check_tu_warnings(wasmicc_diag_list *diags, const wasmicc_c_tu *tu)
                 d->sym->type->ret->kind != WASMICC_CTYPE_VOID &&
                 !d->is_noreturn &&
                 (d->sym->name == NULL || strcmp(d->sym->name, "main") != 0) &&
-                !stmt_always_returns(d->body)) {
+                !stmt_always_returns(tu, d->body)) {
                 wasmicc_diag_add(
                     diags, WASMICC_DIAG_WARNING, d->span,
                     "non-void function does not return a value in all control paths", NULL);

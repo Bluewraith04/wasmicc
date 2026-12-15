@@ -126,6 +126,10 @@ export async function runPlatformTests() {
         // Docs: the overview page, the theme toggle, a section page.
         await page.goto(url, { waitUntil: "networkidle" });
         if (!(await page.textContent(".hero h1")).includes("wasmicc")) fail("docs index has no hero");
+        // The site ships its fonts; both must load from assets/fonts.
+        const fontsLoaded = () => page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, "")); });
+        const docFonts = await fontsLoaded();
+        if (!docFonts.includes("Inter") || !docFonts.includes("JetBrains Mono")) fail(`docs fonts not loaded: ${docFonts}`);
         await page.click("[data-theme-toggle]");
         if ((await page.getAttribute("html", "data-theme")) !== "dark") fail("theme toggle did not switch to dark");
         await page.click("text=Command line");
@@ -137,6 +141,8 @@ export async function runPlatformTests() {
         await page.click("text=Playground");
         await page.waitForFunction(() => document.documentElement.dataset.ready === "1", null, { timeout: 20000 });
         if ((await page.getAttribute("html", "data-theme")) !== "dark") fail("theme did not carry over to the playground");
+        const pgFonts = await fontsLoaded();
+        if (!pgFonts.includes("Inter") || !pgFonts.includes("JetBrains Mono")) fail(`playground fonts not loaded: ${pgFonts}`);
         const status = () => page.textContent("#output-status");
         const runAndWait = async (re = /exited|failed|trapped|stopped/) => {
             await page.click("#btn-run");
@@ -172,14 +178,33 @@ export async function runPlatformTests() {
         await example("Bouncing ball");
         await page.click("#btn-run");
         await page.waitForSelector("#btn-stop:not([hidden])", { timeout: 15000 });
-        const drawn = await page.evaluate(() => {
-            const c = document.getElementById("canvas");
-            const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-            let dark = 0;
-            for (let i = 0; i < d.length; i += 4) if (d[i] < 50 && d[i + 3] > 0) dark++;
-            return { w: c.width, h: c.height, dark };
-        });
-        if (drawn.w !== 320 || drawn.h !== 200 || drawn.dark < 100) fail(`bouncing ball canvas: ${JSON.stringify(drawn)}`);
+        // The worker owns the canvas, so the page cannot read it; decode a screenshot instead.
+        await page.waitForTimeout(300);
+        const shot = (await page.locator("#canvas").screenshot()).toString("base64");
+        const drawn = await page.evaluate(async (b64) => {
+            const img = new Image();
+            img.src = `data:image/png;base64,${b64}`;
+            await img.decode();
+            const c = new OffscreenCanvas(img.width, img.height);
+            const g = c.getContext("2d");
+            g.drawImage(img, 0, 0);
+            const d = g.getImageData(0, 0, img.width, img.height).data;
+            let dark = 0, light = 0;
+            for (let i = 0; i < d.length; i += 4) {
+                if (d[i] < 50) dark++;
+                else if (d[i] > 240) light++;
+            }
+            return { w: img.width, h: img.height, dark, light };
+        }, shot);
+        if (drawn.dark < 100 || drawn.light < drawn.w * drawn.h / 2) fail(`bouncing ball canvas: ${JSON.stringify(drawn)}`);
+        await page.click("#btn-stop");
+        await page.waitForFunction(() => document.getElementById("output-status").textContent === "stopped");
+
+        // A drawing program that never returns from main runs in the worker too, so Stop ends it.
+        await page.fill("#editor textarea", "#include <wasm_gfx.h>\nint main(void) {\n    gfx_init(64, 64);\n    for (;;) {}\n}\n");
+        await page.click("#btn-run");
+        await page.waitForSelector("#btn-stop:not([hidden])", { timeout: 15000 });
+        await page.waitForTimeout(200);
         await page.click("#btn-stop");
         await page.waitForFunction(() => document.getElementById("output-status").textContent === "stopped");
 
@@ -247,12 +272,68 @@ export async function runPlatformTests() {
         console.log(`  [platform] playground offline under ${BASE} (service worker): PASSED`);
 
         if (pageErrors.length > 0) fail(`page errors: ${pageErrors.join("; ")}`);
+
+        await checkWebGpuTriangle(chromium, url);
     } finally {
         await browser.close();
         server.close();
     }
 
     console.log("platform tests: ALL PASSED");
+}
+
+/**
+ * Runs the WebGPU example on a real GPU and checks the triangle's pixels. Playwright's Chromium
+ * cannot create a WebGPU device on Windows (it lacks dxcompiler.dll), so this uses an installed
+ * Microsoft Edge, and is skipped where Edge or a GPU is missing (CI).
+ */
+async function checkWebGpuTriangle(chromium, url) {
+    let browser;
+    try {
+        browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--enable-unsafe-webgpu"] });
+    } catch {
+        console.log("  [platform] WebGPU triangle on a GPU: SKIPPED (Microsoft Edge not installed)");
+        return;
+    }
+    try {
+        const page = await browser.newPage();
+        await page.goto(url + "playground/");
+        await page.waitForFunction(() => document.documentElement.dataset.ready === "1", null, { timeout: 30000 });
+        const hasDevice = await page.evaluate(async () => {
+            try { return Boolean(await (await navigator.gpu?.requestAdapter())?.requestDevice()); } catch { return false; }
+        });
+        if (!hasDevice) {
+            console.log("  [platform] WebGPU triangle on a GPU: SKIPPED (no WebGPU device)");
+            return;
+        }
+        await page.click("#examples-list >> text=A WebGPU triangle");
+        await page.click("#btn-run");
+        await page.waitForFunction(() => /WebGPU device ready|not available|trapped/.test(document.getElementById("output").textContent), null, { timeout: 30000 });
+        const out = await page.textContent("#output");
+        if (!out.includes("WebGPU device ready")) { fail(`WebGPU example on a GPU: ${out}`); return; }
+        await page.waitForTimeout(500);
+        const shot = (await page.locator("#canvas").screenshot()).toString("base64");
+        // The triangle covers half of 192 x 132 pixels of the 320 x 240 canvas; the rest is near-black.
+        const px = await page.evaluate(async (b64) => {
+            const img = new Image();
+            img.src = `data:image/png;base64,${b64}`;
+            await img.decode();
+            const c = new OffscreenCanvas(img.width, img.height);
+            const g = c.getContext("2d");
+            g.drawImage(img, 0, 0);
+            const d = g.getImageData(0, 0, img.width, img.height).data;
+            let light = 0, dark = 0;
+            for (let i = 0; i < d.length; i += 4) {
+                if (d[i] > 230 && d[i + 1] > 230) light++;
+                else if (d[i] < 20 && d[i + 1] < 20) dark++;
+            }
+            return { light, dark };
+        }, shot);
+        if (Math.abs(px.light - 12672) > 400 || px.dark < 60000) fail(`WebGPU triangle pixels: ${JSON.stringify(px)}`);
+        else console.log("  [platform] WebGPU triangle on a GPU (Microsoft Edge): PASSED");
+    } finally {
+        await browser.close();
+    }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {

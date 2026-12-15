@@ -117,7 +117,7 @@ function checkDiag(name, args, fileContent, fileName, expectedSubstr) {
     }
 }
 
-checkDiag("undeclared", ["{FILE}", "-o", path.join(OUT_DIR, "d1.wasm")], "int f(void) { return xyz; }\n", "diag_undeclared.c", ":1:22: error: undeclared identifier");
+checkDiag("undeclared", ["{FILE}", "-o", path.join(OUT_DIR, "d1.wasm")], "int f(void) { return xyz; }\n", "diag_undeclared.c", ":1:22: error: use of undeclared identifier 'xyz'");
 checkDiag("bad_member", ["{FILE}", "-o", path.join(OUT_DIR, "d2.wasm")], "struct A { int x; };\nint f(void) { struct A a; return a.nope; }\n", "diag_member.c", ":2:36: error: no member with that name in struct or union");
 checkDiag("pp_error", ["{FILE}", "-o", path.join(OUT_DIR, "d3.wasm")], "#error custom stop\nint f(void) { return 0; }\n", "diag_pp.c", ":1:2: error: #error directive");
 checkDiag("cpp_refusal", ["{FILE}", "-o", path.join(OUT_DIR, "d4.wasm")], "int main() { return 0; }\n", "diag_cpp.cpp", "wasmicc: error: C++ is not included in this build; use wasmicc++");
