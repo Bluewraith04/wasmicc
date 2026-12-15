@@ -228,6 +228,9 @@ jobs:
       - name: Browser tests (embed in Chromium)
         run: node --no-warnings tests/browser_tests.mjs
 
+      - name: npm package (pack, install, use from Node and Chromium)
+        run: node --no-warnings tests/npm_tests.mjs
+
       - name: CMake build
         run: |
           cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_flags }}
@@ -247,3 +250,4 @@ jobs:
             build/dist/packs/
             build/dist/sysroot/
             build/dist/cpp_limitations.md
+            build/npm/wasmicc-*.tgz

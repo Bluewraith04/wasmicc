@@ -332,24 +332,35 @@ imports with a message. GPU code has been tested in Chrome only.
 
 ## 8. Using it from a web page
 
-Files to host, from `build/dist` and `platform/`:
+### The package
 
-- `wasmicc.wasm` (C compiler),
-- `packs/` (`manifest.json` and the pack files),
-- `platform/embed/wasmicc_embed.mjs` and `platform/host_abi/wasmicc_host.mjs`.
+`node scripts/build_npm.mjs` builds the npm package in `build/npm/package` and packs it to
+`build/npm/wasmicc-<version>.tgz` (about 150 KB). It is not published to npm yet. Its `dist/`
+folder holds everything a page needs:
 
-No special server headers and no backend are needed.
+```
+dist/wasmicc.wasm           the C compiler
+dist/packs/                 manifest.json, libc, env and power packs
+dist/wasmicc_embed.mjs      the compiler API         (import "wasmicc")
+dist/wasmicc_host.mjs       runs compiled programs   (import "wasmicc/host")
+dist/wasmicc_gpu.mjs, dist/wasmicc_webgpu.mjs        GPU hosts ("wasmicc/gpu", "wasmicc/webgpu")
+dist/wasmicc_run.mjs        command-line runner      (npx wasmicc-run program.wasm)
+```
+
+The package is C only: it does not contain `wasmicc++.wasm` or the C++ runtime pack. Serve the
+`dist/` folder as it is from any static host; no special server headers and no backend are
+needed. Keep the compiler and the packs from the same version: the manifest records each pack's
+SHA-256 and version, and the compiler refuses packs that do not match.
+
+### Compiling and running
 
 ```html
 <script type="module">
-  import { wasmiccCreateCompiler } from "./wasmicc_embed.mjs";
-  import { wasmiccCreateHost, runMain } from "./wasmicc_host.mjs";
+  import { wasmiccCreateCompiler } from "./dist/wasmicc_embed.mjs";
+  import { wasmiccCreateHost, runMain } from "./dist/wasmicc_host.mjs";
 
-  const cc = await wasmiccCreateCompiler({
-    wasmUrl: "./wasmicc.wasm",
-    manifestUrl: "./packs/manifest.json",
-    useWorker: true,
-  });
+  // With no options, the compiler and packs are loaded from next to wasmicc_embed.mjs.
+  const cc = await wasmiccCreateCompiler({ useWorker: true });
 
   const res = await cc.compile({
     files: { "/main.c": '#include <stdio.h>\nint main(void) { puts("hi"); return 0; }\n' },
@@ -368,6 +379,9 @@ No special server headers and no backend are needed.
 
 - `wasmUrl` or `wasmBytes` — the compiler;
 - `manifestUrl` or `manifest` — the pack list (`baseUrl` overrides where packs are fetched from);
+- if none of these four is given, `wasmicc.wasm` and `packs/manifest.json` next to
+  `wasmicc_embed.mjs` are used. This works in browsers and in Node (where `file:` URLs are read
+  from disk). If only some are given, nothing is assumed: a missing manifest means no packs;
 - `useWorker` — compile in a Web Worker;
 - `autoLoadPacks` — set to `false` to stop automatic loading of the power pack.
 
@@ -457,7 +471,7 @@ bindings crate over the four groups.
 | environment headers pack | 3.6 KB |
 | `stl-rt` pack (C++ only) | 0.8 KB |
 | `wasmicc_host.mjs` | 5.0 KB |
-| `wasmicc_embed.mjs` | 4.6 KB |
+| `wasmicc_embed.mjs` | 5.0 KB |
 | power pack (optional) | 17.5 KB |
 
 The base download for C is about 118 KB gzipped.
@@ -511,11 +525,12 @@ node tests/browser_tests.mjs    # embed API in Chromium
 node tests/gpu_tests.mjs        # GPU and WebGPU; needs a real GPU and Chrome (not run in CI)
 node tests/webgpu_tests.mjs
 node tests/sanitizer_tests.mjs  # GCC or Clang ASan + UBSan build, run over every test program (set CC)
+node tests/npm_tests.mjs        # builds the npm package, installs it in a fresh project, uses it from Node and Chromium
 ```
 
 CI (`.github/workflows/ci.yml`) runs on Windows (zig cc), Linux (GCC) and macOS on Apple silicon
 (Apple Clang). Each job builds with warnings as errors, then runs the guardrails, the packs, the
-harness, the platform and browser tests, and a CMake build. A separate Linux job runs the
+harness, the platform and browser tests, the npm package test, and a CMake build. A separate Linux job runs the
 sanitizer check. CI does not run the GPU tests.
 
 Rules for contributions:
