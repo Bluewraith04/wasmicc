@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { wasmicc_vfs } from "../platform/pwa/vfs.mjs";
 import { inspectWasmMemory, renderMemoryVisualizerSvg } from "../platform/pwa/memvis.mjs";
 import { wasmicc_hotreload_session } from "../platform/pwa/hotreload.mjs";
@@ -159,7 +160,7 @@ int main(void) { return 0; }
     if (!fs.existsSync(PLAYWRIGHT_ENTRY)) {
         fail("Playwright not installed in tests/browser_deps");
     }
-    const { chromium } = await import(`file:///${PLAYWRIGHT_ENTRY.replace(/\\/g, "/")}`);
+    const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
     const { server, port } = await startStaticServer();
     const browser = await chromium.launch({ headless: true });
     try {
@@ -194,7 +195,7 @@ int main(void) { return 0; }
     console.log("platform tests: ALL PASSED");
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/")}` ||
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href ||
     process.argv[1]?.endsWith("platform_tests.mjs")) {
     await runPlatformTests();
 }
