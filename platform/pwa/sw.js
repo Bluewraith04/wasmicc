@@ -1,4 +1,6 @@
-const WASMICC_CACHE_NAME = "wasmicc-lab-v1";
+const WASMICC_CACHE_NAME = "wasmicc-lab-v2";
+// The lab is C only; C++-only packs are never cached.
+const WASMICC_SKIP_PACKS = new Set(["stl-rt"]);
 const PRECACHE_URLS = [
     "./",
     "./index.html",
@@ -15,7 +17,6 @@ const PRECACHE_URLS = [
     "/packs/manifest.json",
     "/packs/libc.pack.json",
     "/packs/env.pack.json",
-    "/packs/stl-rt.pack.json",
 ];
 
 self.addEventListener("install", (event) => {
@@ -68,7 +69,7 @@ self.addEventListener("message", (event) => {
         if (!mResp.ok) throw new Error(`manifest fetch failed: ${mResp.status}`);
         await cache.put(manifestUrl, mResp.clone());
         const manifest = await mResp.json();
-        const packs = Object.values(manifest.packs || {});
+        const packs = Object.values(manifest.packs || {}).filter((p) => !WASMICC_SKIP_PACKS.has(p.name));
         const cachedPacks = [];
         for (const p of packs) {
             const url = new URL(`../${p.url}`, new URL(manifestUrl, self.location.href)).href;

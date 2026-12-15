@@ -139,6 +139,10 @@ async function bootLab() {
     };
     document.getElementById("btn-new-file").onclick = async () => {
         const name = prompt("New file path:", "helper.c");
+        if (name && /\.(cpp|cc|cxx|C|hpp|hh|hxx)$/.test(name)) {
+            statusEl.textContent = "C++ is not available in the lab yet; wasmicc++ is experimental and command-line only.";
+            return;
+        }
         if (name) {
             await vfs.writeFile(name, "");
             activeFile = name;
