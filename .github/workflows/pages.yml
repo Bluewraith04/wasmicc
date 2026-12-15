@@ -1,9 +1,22 @@
 name: Pages
 
 # Builds the docs site and the playground (build/site) and publishes them to GitHub Pages.
-# Run by hand from the Actions tab. Pages must be enabled for the repository with
-# "GitHub Actions" as the source (Settings > Pages); a private repository needs a paid plan.
+# Runs on every push to main that changes something the site is built from, and by hand from the
+# Actions tab. Pages must be enabled with "GitHub Actions" as the source (Settings > Pages).
 on:
+  push:
+    branches: [main]
+    paths:
+      - "docs.md"
+      - "cli/**"
+      - "core/**"
+      - "lang/**"
+      - "runtime/**"
+      - "platform/**"
+      - "scripts/**"
+      - "tests/fixtures/stb_image.h"
+      - "xmake.lua"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:

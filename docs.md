@@ -614,7 +614,8 @@ Every URL in the site is relative, so it works at a domain root or under a sub-p
 node scripts/serve_site.mjs --build    # http://127.0.0.1:8080/wasmicc/ (pass a port to change it)
 ```
 
-`.github/workflows/pages.yml` publishes `build/site` to GitHub Pages when it is run by hand.
+`.github/workflows/pages.yml` publishes `build/site` to GitHub Pages on every push to `main` that
+changes the docs or the sources the site is built from. It can also be run by hand.
 
 ---
 
