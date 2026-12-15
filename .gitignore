@@ -14,3 +14,5 @@ compile_commands.json
 tests/fixtures/c-testsuite/
 AGENTS.md
 tests/browser_deps/
+platform/bindings/target/
+platform/bindings/Cargo.lock
