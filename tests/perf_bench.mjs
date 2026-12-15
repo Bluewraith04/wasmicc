@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
+import { EXE_EXT } from "../scripts/paths.mjs";
 
 const WORKLOADS = [
     {
@@ -264,7 +265,7 @@ int main(void) {
     for (const wl of allWorkloads) {
         const cPath = path.join(outDir, `${wl.name}.c`);
         const wPath = path.join(outDir, `${wl.name}.wasm`);
-        const exePath = path.join(outDir, `${wl.name}_native.exe`);
+        const exePath = path.join(outDir, `${wl.name}_native${EXE_EXT}`);
         fs.writeFileSync(cPath, wl.code, "utf8");
 
         const compW = spawnSync(

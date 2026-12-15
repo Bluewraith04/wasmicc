@@ -21,11 +21,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { C_FEATURES } from "./feature_corpus_c.mjs";
 import { CPP_FEATURES } from "./feature_corpus_cpp.mjs";
 import { CLI_FEATURES } from "./feature_corpus_cli.mjs";
+import { WASMICC, WASMICCPP } from "../scripts/paths.mjs";
 
 const ROOT = process.cwd();
-const BIN_DIR = path.join(ROOT, "build", "windows", "x64", "release");
-const WASMICC = path.join(BIN_DIR, "wasmicc.exe");
-const WASMICCPP = path.join(BIN_DIR, "wasmicc++.exe");
 const SYSROOT = path.join(ROOT, "build", "dist", "sysroot");
 const OUT_DIR = path.join(ROOT, "build", "test_out", "features");
 const REF_DIR = path.join(OUT_DIR, "ref");

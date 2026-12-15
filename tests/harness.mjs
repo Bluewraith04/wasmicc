@@ -22,13 +22,12 @@ import { runGuardrailChecks } from "../scripts/check_guardrails.mjs";
 import { runCppTests } from "./cpp_tests.mjs";
 import { runSimdTests } from "./simd_tests.mjs";
 import { runFeatureTests } from "./feature_tests.mjs";
+import { WASMICC, WASMICCPP } from "../scripts/paths.mjs";
 
 const ALL_CORPUS = [...M1_CORPUS, ...M2_CORPUS];
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "build", "test_out");
-const WASMICC = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc.exe");
-const WASMICCPP = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc++.exe");
 const FEATURES = "mvp,sign-extension,saturating-float-to-int,bulk-memory,mutable-global";
 
 fs.mkdirSync(OUT_DIR, { recursive: true });

@@ -5,11 +5,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { chromium } from "./browser_deps/node_modules/playwright/index.mjs";
 import { buildPacks } from "../scripts/build_packs.mjs";
+import { WASMICC, WASMICCPP } from "../scripts/paths.mjs";
 import { wasmiccCreateWebGpuHost } from "../platform/host_abi/wasmicc_webgpu.mjs";
 
 const ROOT = process.cwd();
-const WASMICC = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc.exe");
-const WASMICCPP = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc++.exe");
 const OUT_DIR = path.join(ROOT, "build", "test_out", "webgpu");
 
 function compileWgpu(srcName, code, compiler = WASMICC) {

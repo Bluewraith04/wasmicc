@@ -4,12 +4,12 @@ import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { buildWasmCompiler } from "./build_wasm.mjs";
+import { WASMICC } from "./paths.mjs";
 
 const ROOT = process.cwd();
 const DIST_DIR = path.join(ROOT, "build", "dist");
 const PACKS_DIR = path.join(DIST_DIR, "packs");
 const SYSROOT_DIR = path.join(DIST_DIR, "sysroot");
-const WASMICC = path.join(ROOT, "build", "windows", "x64", "release", "wasmicc.exe");
 
 export const WASMICC_PACK_FORMAT_VERSION = 1;
 export const WASMICC_ABI_VERSION = 1;
