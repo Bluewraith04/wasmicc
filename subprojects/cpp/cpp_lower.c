@@ -1000,6 +1000,30 @@ static void lower_stmt(cpp_lower_ctx *ctx, const wasmicc_cpp_stmt *s)
         wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
         break;
     }
+    case WASMICC_CPPSTMT_DO_WHILE: {
+        /* block(break) { loop { block(continue) { body } cond; br_if loop } } */
+        uint32_t outer_d, loop_d, cont_d;
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_BLOCK, 0x40u);
+        outer_d = ctx->block_depth++;
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_LOOP, 0x40u);
+        loop_d = ctx->block_depth++;
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_BLOCK, 0x40u);
+        cont_d = ctx->block_depth++;
+        ctx->loops[ctx->loop_depth].break_depth = outer_d;
+        ctx->loops[ctx->loop_depth].cont_depth = cont_d;
+        ctx->loops[ctx->loop_depth].scope_depth = ctx->scope_depth;
+        ctx->loop_depth++;
+        lower_stmt(ctx, s->as.while_stmt.body);
+        ctx->loop_depth--;
+        ctx->block_depth--;
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
+        lower_expr(ctx, s->as.while_stmt.cond);
+        wasmicc_ir_emit_u32(ctx->mod, ctx->cur_fn, WASMICC_OP_BR_IF, ctx->block_depth - 1u - loop_d);
+        ctx->block_depth -= 2u;
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
+        wasmicc_ir_emit(ctx->mod, ctx->cur_fn, WASMICC_OP_END);
+        break;
+    }
     case WASMICC_CPPSTMT_FOR: {
         uint32_t outer_d, loop_d;
         ctx->scope_depth++;

@@ -10,7 +10,7 @@ static uint32_t wasmicc_align_up_u32(uint32_t v, uint32_t align)
     return (v + align - 1u) & ~(align - 1u);
 }
 
-#define PRIM_TYPE(k, sz, al) { (k), (sz), (al), NULL, NULL, 0u, NULL, NULL, 0u, 1, NULL, NULL, 0u, 0 }
+#define PRIM_TYPE(k, sz, al) { (k), (sz), (al), NULL, NULL, 0u, NULL, NULL, 0u, 1, NULL, NULL, 0u, 0, 0, 0 }
 
 static const wasmicc_c_type wasmicc_prim_void   = PRIM_TYPE(WASMICC_CTYPE_VOID,   0u, 1u);
 static const wasmicc_c_type wasmicc_prim_bool   = PRIM_TYPE(WASMICC_CTYPE_BOOL,   1u, 1u);
@@ -308,6 +308,60 @@ int wasmicc_c_type_is_signed(const wasmicc_c_type *ty)
     }
 }
 
+/** Integer promotion (C99 6.3.1.1): types narrower than int become int. */
+const wasmicc_c_type *wasmicc_c_type_promote(const wasmicc_c_type *ty)
+{
+    if (ty != NULL && ty->kind >= WASMICC_CTYPE_BOOL && ty->kind <= WASMICC_CTYPE_USHORT) {
+        return wasmicc_c_type_prim(WASMICC_CTYPE_INT);
+    }
+    return ty;
+}
+
+static int int_rank(wasmicc_c_type_kind k)
+{
+    switch (k) {
+    case WASMICC_CTYPE_LONG: case WASMICC_CTYPE_ULONG: return 2;
+    case WASMICC_CTYPE_LLONG: case WASMICC_CTYPE_ULLONG: return 3;
+    default: return 1;
+    }
+}
+
+static wasmicc_c_type_kind to_unsigned(wasmicc_c_type_kind k)
+{
+    switch (k) {
+    case WASMICC_CTYPE_INT: return WASMICC_CTYPE_UINT;
+    case WASMICC_CTYPE_LONG: return WASMICC_CTYPE_ULONG;
+    case WASMICC_CTYPE_LLONG: return WASMICC_CTYPE_ULLONG;
+    default: return k;
+    }
+}
+
+/** Usual arithmetic conversions (C99 6.3.1.8); non-arithmetic operands return a unchanged. */
+const wasmicc_c_type *wasmicc_c_type_usual_arith(const wasmicc_c_type *a, const wasmicc_c_type *b)
+{
+    int sa, sb;
+    if (a == NULL || b == NULL) return a != NULL ? a : b;
+    if (!(wasmicc_c_type_is_int(a) || wasmicc_c_type_is_float(a)) ||
+        !(wasmicc_c_type_is_int(b) || wasmicc_c_type_is_float(b))) {
+        return a;
+    }
+    if (a->kind == WASMICC_CTYPE_DOUBLE || b->kind == WASMICC_CTYPE_DOUBLE) return wasmicc_c_type_prim(WASMICC_CTYPE_DOUBLE);
+    if (a->kind == WASMICC_CTYPE_FLOAT || b->kind == WASMICC_CTYPE_FLOAT) return wasmicc_c_type_prim(WASMICC_CTYPE_FLOAT);
+    a = wasmicc_c_type_promote(a);
+    b = wasmicc_c_type_promote(b);
+    if (a->kind == b->kind) return a;
+    sa = wasmicc_c_type_is_signed(a);
+    sb = wasmicc_c_type_is_signed(b);
+    if (sa == sb) return int_rank(a->kind) >= int_rank(b->kind) ? a : b;
+    {
+        const wasmicc_c_type *s = sa ? a : b;
+        const wasmicc_c_type *u = sa ? b : a;
+        if (int_rank(u->kind) >= int_rank(s->kind)) return u;
+        if (s->size > u->size) return s;
+        return wasmicc_c_type_prim(to_unsigned(s->kind));
+    }
+}
+
 int wasmicc_c_type_is_ptr(const wasmicc_c_type *ty)
 {
     return ty != NULL && ty->kind == WASMICC_CTYPE_PTR;
@@ -319,6 +373,26 @@ int wasmicc_c_type_is_scalar(const wasmicc_c_type *ty)
         return 0;
     }
     return (ty->kind >= WASMICC_CTYPE_BOOL && ty->kind <= WASMICC_CTYPE_PTR);
+}
+
+static const wasmicc_c_type wasmicc_prim_schar =
+    { WASMICC_CTYPE_CHAR, 1u, 1u, NULL, NULL, 0u, NULL, NULL, 0u, 1, NULL, NULL, 0u, 0, 1, 0 };
+
+/** 'signed char': laid out and computed like char, distinct only in _Generic. */
+const wasmicc_c_type *wasmicc_c_type_schar(void)
+{
+    return &wasmicc_prim_schar;
+}
+
+/** Type compatibility for _Generic: like equality, but signed char and pointee const count. */
+int wasmicc_c_type_generic_match(const wasmicc_c_type *a, const wasmicc_c_type *b)
+{
+    if (a == NULL || b == NULL) return a == b;
+    if (a->kind == WASMICC_CTYPE_CHAR && b->kind == WASMICC_CTYPE_CHAR) return a->is_schar == b->is_schar;
+    if (a->kind == WASMICC_CTYPE_PTR && b->kind == WASMICC_CTYPE_PTR) {
+        return a->pointee_const == b->pointee_const && wasmicc_c_type_generic_match(a->pointee, b->pointee);
+    }
+    return wasmicc_c_type_equal(a, b);
 }
 
 int wasmicc_c_type_equal(const wasmicc_c_type *a, const wasmicc_c_type *b)

@@ -426,6 +426,8 @@ export function wasmiccCreateHost(options = {}) {
             }
             return ilen;
         }, -1),
+        // Not wrapped in safe(): the throw is how exit() ends the program.
+        wasmicc_exit: (status) => { throw new wasmicc_exit_signal(status | 0); },
     };
 
     const importObject = {
@@ -454,6 +456,29 @@ export function wasmiccCreateHost(options = {}) {
         getFrameCallbackIndex() { return frameCbIdx; },
         pushEvent,
     };
+}
+
+/** Thrown by the exit() import to end a program with a status. */
+export class wasmicc_exit_signal extends Error {
+    constructor(status) {
+        super(`exit(${status})`);
+        this.status = status;
+    }
+}
+
+/** Calls main like a C runtime: runs atexit handlers and flushes stdio on return; returns the exit status. */
+export function runMain(instance) {
+    const ex = instance.exports;
+    const main = ex.main;
+    if (typeof main !== "function") throw new Error("missing entry function 'main'");
+    try {
+        const rc = main.length >= 2 ? main(0, 0) : main();
+        if (typeof ex.__wasmicc_finish === "function") ex.__wasmicc_finish();
+        return typeof rc === "number" ? rc | 0 : 0;
+    } catch (err) {
+        if (err instanceof wasmicc_exit_signal) return err.status;
+        throw err;
+    }
 }
 
 export function createJsMemoryHelpers(memory, allocFn = null, freeFn = null) {

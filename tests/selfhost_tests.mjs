@@ -64,6 +64,7 @@ export async function runSelfhostTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
     const { instance } = await WebAssembly.instantiate(stage1Bytes, {
         env: {
             wasmicc_write_fd: (_fd, _ptr, len) => len,
+            wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
         },
     });
     mem = instance.exports.memory;

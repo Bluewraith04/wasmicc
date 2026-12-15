@@ -22,7 +22,8 @@ typedef enum wasmicc_tok_kind {
 enum {
     WASMICC_TOK_BOL = 1u,
     WASMICC_TOK_SPACE = 2u,
-    WASMICC_TOK_FROM_MACRO = 4u
+    WASMICC_TOK_FROM_MACRO = 4u,
+    WASMICC_TOK_NOEXPAND = 8u   /* identifier named a macro being expanded: never expand it again */
 };
 
 typedef struct wasmicc_tok {

@@ -63,6 +63,7 @@ typedef enum wasmicc_c_expr_kind {
     WASMICC_CEXPR_BUILTIN_MEM_COPY,
     WASMICC_CEXPR_BUILTIN_MEM_FILL,
     WASMICC_CEXPR_BUILTIN_TRAP,
+    WASMICC_CEXPR_BUILTIN_FP, /* one wasm float instruction: sqrt, floor, ceil, trunc, nearest, abs, copysign */
     WASMICC_CEXPR_SIMD
 } wasmicc_c_expr_kind;
 
@@ -207,6 +208,11 @@ struct wasmicc_c_expr {
             wasmicc_c_expr *src;
             wasmicc_c_expr *len;
         } mem_op;
+        struct {
+            wasmicc_c_expr *a;
+            wasmicc_c_expr *b; /* second operand (copysign) or NULL */
+            int op;            /* 0 sqrt, 1 floor, 2 ceil, 3 trunc, 4 rint, 5 nearbyint, 6 fabs, 7 copysign */
+        } fp_op;
         struct {
             wasmicc_c_simd_kind kind;
             uint16_t sub_op;

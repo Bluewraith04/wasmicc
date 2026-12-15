@@ -251,10 +251,27 @@ export async function wasmiccCreateCompiler(options = {}) {
         }
     }
 
+    /** Loads any on-demand pack whose headers the sources include. */
+    const loadIncludedPacks = async (files) => {
+        if (options.autoLoadPacks === false || !manifest || !manifest.packs) return;
+        const dec = new TextDecoder();
+        for (const [name, entry] of Object.entries(manifest.packs)) {
+            if (entry.tier !== "on-demand" || !entry.headers || loadedPacks.has(name)) continue;
+            const used = Object.values(files).some((v) => {
+                const text = typeof v === "string" ? v : dec.decode(v);
+                return entry.headers.some((h) => new RegExp(`#\\s*include\\s*[<"]${h.replace(/\./g, "\\.")}[>"]`).test(text));
+            });
+            if (used) await loadPack(name);
+        }
+    };
+
     return {
         loadPack,
         hasPack: (name) => loadedPacks.has(name),
-        compile: ({ files = {}, args = [] }) => engine.compile(files, args),
+        compile: async ({ files = {}, args = [] }) => {
+            await loadIncludedPacks(files);
+            return engine.compile(files, args);
+        },
         terminate: () => engine.terminate(),
     };
 }
@@ -294,12 +311,20 @@ export function exportStandaloneHtml({ title = "wasmicc app", wasmBytes, entry =
     wasmicc_input: { input_key_down:()=>0, input_key_pressed:()=>0, input_pointer_x:()=>0, input_pointer_y:()=>0, input_pointer_buttons:()=>0, input_gamepad_buttons:()=>0, input_gamepad_axis:()=>0, input_poll_events:()=>0 },
     wasmicc_audio: { audio_init:()=>0, audio_submit_pcm:(_,n)=>n, audio_sample_rate:()=>44100, audio_queued_frames:()=>0 },
     wasmicc_sys: { sys_abi_version:()=>1, sys_monotonic_ms:()=>performance.now(), sys_wall_time_sec:()=>BigInt(Math.floor(Date.now()/1000)), sys_wall_time_ms:()=>Date.now(), sys_set_frame_cb:()=>{}, sys_kv_get:()=>-1, sys_kv_set:()=>0, sys_kv_delete:()=>0 },
-    env: { wasmicc_write_fd: (fd, p, l) => { if (!ok(p>>>0, l|0)) return -1; out.textContent += dec.decode(new Uint8Array(mem.buffer, p>>>0, l|0)); return l|0; } },
+    env: { wasmicc_write_fd: (fd, p, l) => { if (!ok(p>>>0, l|0)) return -1; out.textContent += dec.decode(new Uint8Array(mem.buffer, p>>>0, l|0)); return l|0; },
+           wasmicc_exit: (s) => { throw { wasmiccExit: s|0 }; } },
   };
   const { instance } = await WebAssembly.instantiate(bytes, imp);
   mem = instance.exports.memory;
   const fn = instance.exports["${entry}"] || instance.exports._start;
-  if (typeof fn === "function") window.__wasmiccResult = fn();
+  if (typeof fn === "function") {
+    try {
+      window.__wasmiccResult = fn.length >= 2 ? fn(0, 0) : fn();
+      if (instance.exports.__wasmicc_finish) instance.exports.__wasmicc_finish();
+    } catch (e) {
+      if (e && typeof e.wasmiccExit === "number") window.__wasmiccResult = e.wasmiccExit; else throw e;
+    }
+  }
 })();
 </script>
 </body>

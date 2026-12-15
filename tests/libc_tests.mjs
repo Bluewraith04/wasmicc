@@ -190,6 +190,7 @@ export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
                         }
                         return len;
                     },
+                    wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
                 },
             });
             mem = instance.exports.memory;

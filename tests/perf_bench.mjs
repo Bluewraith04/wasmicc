@@ -193,7 +193,7 @@ export async function runPerfBench({ WASMICC, OUT_DIR, fail }) {
     const libcObjs = [];
     for (const f of ["malloc.c", "string.c", "ctype.c", "stdlib.c", "math.c", "stdio.c", "misc.c"]) {
         const obj = path.join(outDir, `libc_${f}.o`);
-        if (!fs.existsSync(obj)) {
+        {
             const r = spawnSync(WASMICC, ["-c", "-I", libcInc, path.join(libcSrcDir, f), "-o", obj], { encoding: "utf8" });
             if (r.status !== 0) {
                 fail(`perf_bench libc -c ${f} failed:\n${r.stderr}`);
@@ -289,6 +289,7 @@ int main(void) {
         const { instance } = await WebAssembly.instantiate(fs.readFileSync(wPath), {
             env: {
                 wasmicc_write_fd: () => 0,
+                wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
             },
         });
         // Warmup + 3 timed runs

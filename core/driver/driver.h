@@ -54,6 +54,8 @@ typedef struct wasmicc_compile_req {
     int trap_signed_overflow;
     int simd128;
     int preprocess_only;
+    int dump_macros;         /* -dM: with preprocess_only, print macros instead of tokens */
+    const char *prelude;     /* -D/-U/-include as #define/#undef/#include lines, in command-line order */
     wasmicc_write_fn write_fn;
     void *write_user_data;
 } wasmicc_compile_req;

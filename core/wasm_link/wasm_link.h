@@ -10,6 +10,7 @@
 typedef struct wasmicc_link_input {
     const char *filename;
     const wasmicc_ir_module *mod;
+    int is_library; /* from -l: definitions yield to earlier ones (archive semantics) */
 } wasmicc_link_input;
 
 int wasmicc_link(

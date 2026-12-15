@@ -58,6 +58,8 @@ struct wasmicc_c_type {
     const wasmicc_c_type **params;
     size_t param_count;
     int is_variadic;
+    int is_schar;      /* char written as 'signed char' (same layout, distinct in _Generic) */
+    int pointee_const; /* pointer to const-qualified type (only _Generic looks at it) */
 };
 
 const wasmicc_c_type *wasmicc_c_type_prim(wasmicc_c_type_kind kind);
@@ -84,8 +86,12 @@ int wasmicc_c_type_is_int(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_float(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_signed(const wasmicc_c_type *ty);
 int wasmicc_c_type_is_ptr(const wasmicc_c_type *ty);
+const wasmicc_c_type *wasmicc_c_type_promote(const wasmicc_c_type *ty);
+const wasmicc_c_type *wasmicc_c_type_usual_arith(const wasmicc_c_type *a, const wasmicc_c_type *b);
 int wasmicc_c_type_is_scalar(const wasmicc_c_type *ty);
 int wasmicc_c_type_equal(const wasmicc_c_type *a, const wasmicc_c_type *b);
+int wasmicc_c_type_generic_match(const wasmicc_c_type *a, const wasmicc_c_type *b);
+const wasmicc_c_type *wasmicc_c_type_schar(void);
 const wasmicc_c_field *wasmicc_c_type_find_field(const wasmicc_c_type *ty, const char *name);
 
 #endif /* WASMICC_C_TYPE_H */

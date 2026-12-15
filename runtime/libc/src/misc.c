@@ -9,6 +9,9 @@
 #include <uchar.h>
 #include <wchar.h>
 #include <wctype.h>
+#ifdef __WASMICC__
+#include <wasmicc.h>
+#endif
 
 /* ---------- errno & assert ---------- */
 
@@ -139,11 +142,32 @@ static int is_leap(int year)
     return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
 }
 
-clock_t clock(void) { return (clock_t)0; }
+#ifdef WASMICC_LIBC_EMBEDDED
+/* Embedded compiler build: no host clock imports. */
+static double wasmicc_clock_ms(void) { return 0.0; }
+static long long wasmicc_wall_sec(void) { return 0; }
+#else
+#ifdef __WASMICC__
+WASMICC_IMPORT("wasmicc_sys", "sys_monotonic_ms")
+#else
+__attribute__((import_module("wasmicc_sys"), import_name("sys_monotonic_ms")))
+#endif
+double __wasmicc_sys_monotonic_ms(void);
+#ifdef __WASMICC__
+WASMICC_IMPORT("wasmicc_sys", "sys_wall_time_sec")
+#else
+__attribute__((import_module("wasmicc_sys"), import_name("sys_wall_time_sec")))
+#endif
+long long __wasmicc_sys_wall_time_sec(void);
+static double wasmicc_clock_ms(void) { return __wasmicc_sys_monotonic_ms(); }
+static long long wasmicc_wall_sec(void) { return __wasmicc_sys_wall_time_sec(); }
+#endif
+
+clock_t clock(void) { return (clock_t)(wasmicc_clock_ms() * (CLOCKS_PER_SEC / 1000)); }
 
 time_t time(time_t *tloc)
 {
-    time_t t = (time_t)0;
+    time_t t = (time_t)wasmicc_wall_sec();
     if (tloc != NULL) *tloc = t;
     return t;
 }
@@ -442,6 +466,128 @@ wchar_t *wmemset(wchar_t *s, wchar_t c, size_t n)
     for (i = 0u; i < n; ++i) s[i] = c;
     return s;
 }
+
+wchar_t *wmemmove(wchar_t *dest, const wchar_t *src, size_t n)
+{
+    size_t i;
+    if (dest < src) for (i = 0u; i < n; ++i) dest[i] = src[i];
+    else for (i = n; i > 0u; --i) dest[i - 1u] = src[i - 1u];
+    return dest;
+}
+
+int wmemcmp(const wchar_t *s1, const wchar_t *s2, size_t n)
+{
+    size_t i;
+    for (i = 0u; i < n; ++i) if (s1[i] != s2[i]) return s1[i] < s2[i] ? -1 : 1;
+    return 0;
+}
+
+wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n)
+{
+    size_t i;
+    for (i = 0u; i < n; ++i) if (s[i] == c) return (wchar_t *)&s[i];
+    return NULL;
+}
+
+wchar_t *wcsncpy(wchar_t *dest, const wchar_t *src, size_t n)
+{
+    size_t i = 0u;
+    for (; i < n && src[i] != 0; ++i) dest[i] = src[i];
+    for (; i < n; ++i) dest[i] = 0;
+    return dest;
+}
+
+wchar_t *wcscat(wchar_t *dest, const wchar_t *src)
+{
+    wcscpy(dest + wcslen(dest), src);
+    return dest;
+}
+
+wchar_t *wcsncat(wchar_t *dest, const wchar_t *src, size_t n)
+{
+    wchar_t *d = dest + wcslen(dest);
+    size_t i;
+    for (i = 0u; i < n && src[i] != 0; ++i) d[i] = src[i];
+    d[i] = 0;
+    return dest;
+}
+
+wchar_t *wcschr(const wchar_t *s, wchar_t c)
+{
+    for (;; ++s) {
+        if (*s == c) return (wchar_t *)s;
+        if (*s == 0) return NULL;
+    }
+}
+
+wchar_t *wcsrchr(const wchar_t *s, wchar_t c)
+{
+    const wchar_t *last = NULL;
+    for (;; ++s) {
+        if (*s == c) last = s;
+        if (*s == 0) return (wchar_t *)last;
+    }
+}
+
+size_t wcsspn(const wchar_t *s, const wchar_t *accept)
+{
+    size_t n = 0u;
+    while (s[n] != 0 && wcschr(accept, s[n]) != NULL) n++;
+    return n;
+}
+
+size_t wcscspn(const wchar_t *s, const wchar_t *reject)
+{
+    size_t n = 0u;
+    while (s[n] != 0 && wcschr(reject, s[n]) == NULL) n++;
+    return n;
+}
+
+wchar_t *wcspbrk(const wchar_t *s, const wchar_t *accept)
+{
+    s += wcscspn(s, accept);
+    return *s != 0 ? (wchar_t *)s : NULL;
+}
+
+wchar_t *wcsstr(const wchar_t *hay, const wchar_t *needle)
+{
+    size_t nl = wcslen(needle);
+    if (nl == 0u) return (wchar_t *)hay;
+    for (; *hay != 0; ++hay) {
+        if (wcsncmp(hay, needle, nl) == 0) return (wchar_t *)hay;
+    }
+    return NULL;
+}
+
+long wcstol(const wchar_t *s, wchar_t **end, int base)
+{
+    char buf[64];
+    char *e = NULL;
+    size_t i = 0u;
+    long v;
+    while (i < sizeof(buf) - 1u && s[i] != 0 && s[i] < 0x80) { buf[i] = (char)s[i]; i++; }
+    buf[i] = '\0';
+    v = strtol(buf, &e, base);
+    if (end != NULL) *end = (wchar_t *)(s + (e - buf));
+    return v;
+}
+
+double wcstod(const wchar_t *s, wchar_t **end)
+{
+    char buf[512];
+    char *e = NULL;
+    size_t i = 0u;
+    double v;
+    while (i < sizeof(buf) - 1u && s[i] != 0 && s[i] < 0x80) { buf[i] = (char)s[i]; i++; }
+    buf[i] = '\0';
+    v = strtod(buf, &e);
+    if (end != NULL) *end = (wchar_t *)(s + (e - buf));
+    return v;
+}
+
+wint_t btowc(int c) { return (c >= 0 && c < 0x80) ? (wint_t)c : WEOF; }
+int wctob(wint_t c) { return (c >= 0 && c < 0x80) ? (int)c : -1; }
+int mbsinit(const mbstate_t *ps) { return ps == NULL || ps->__state == 0u; }
 
 int iswdigit(wint_t wc) { return wc >= '0' && wc <= '9'; }
 int iswlower(wint_t wc) { return wc >= 'a' && wc <= 'z'; }

@@ -4,19 +4,24 @@
 typedef float float_t;
 typedef double double_t;
 
-#define HUGE_VAL  (1e500)
-#define HUGE_VALF (1e50f)
-#define HUGE_VALL (1e500L)
+#define HUGE_VAL  (__builtin_huge_val())
+#define HUGE_VALF (__builtin_huge_valf())
+#define HUGE_VALL (__builtin_huge_val())
 #define INFINITY  (__builtin_inff())
 #define NAN       (__builtin_nanf(""))
 
-#ifndef __WASMICC__
-/* Keep macros safe for both wasmicc and clang */
-#endif
-#undef INFINITY
-#undef NAN
-#define INFINITY  (1.0f / 0.0f)
-#define NAN       (0.0f / 0.0f)
+#define FP_NAN       0
+#define FP_INFINITE  1
+#define FP_ZERO      2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL    4
+
+#define FP_ILOGB0   (-2147483647 - 1)
+#define FP_ILOGBNAN (-2147483647 - 1)
+
+#define MATH_ERRNO       1
+#define MATH_ERREXCEPT   2
+#define math_errhandling 2
 
 #define M_E        2.71828182845904523536
 #define M_LOG2E    1.44269504088896340736
@@ -36,158 +41,118 @@ int __wasmicc_isnan(double x);
 int __wasmicc_isinf(double x);
 int __wasmicc_isfinite(double x);
 int __wasmicc_signbit(double x);
+int __wasmicc_fpclassify(double x);
 
-#define isnan(x)    __wasmicc_isnan((double)(x))
-#define isinf(x)    __wasmicc_isinf((double)(x))
-#define isfinite(x) __wasmicc_isfinite((double)(x))
-#define signbit(x)  __wasmicc_signbit((double)(x))
+#define isnan(x)       __wasmicc_isnan((double)(x))
+#define isinf(x)       __wasmicc_isinf((double)(x))
+#define isfinite(x)    __wasmicc_isfinite((double)(x))
+#define signbit(x)     __wasmicc_signbit((double)(x))
+#define fpclassify(x)  __wasmicc_fpclassify((double)(x))
+#define isnormal(x)    (fpclassify(x) == FP_NORMAL)
 
-double fabs(double x);
-float fabsf(float x);
-long double fabsl(long double x);
+#define isunordered(x, y)    (isnan(x) || isnan(y))
+#define isgreater(x, y)      (!isunordered(x, y) && (x) > (y))
+#define isgreaterequal(x, y) (!isunordered(x, y) && (x) >= (y))
+#define isless(x, y)         (!isunordered(x, y) && (x) < (y))
+#define islessequal(x, y)    (!isunordered(x, y) && (x) <= (y))
+#define islessgreater(x, y)  (!isunordered(x, y) && ((x) < (y) || (x) > (y)))
 
-double floor(double x);
-float floorf(float x);
-long double floorl(long double x);
+#define __WASMICC_MATH3(name) \
+    double name(double x); float name##f(float x); long double name##l(long double x);
+#define __WASMICC_MATH3_2(name) \
+    double name(double x, double y); float name##f(float x, float y); \
+    long double name##l(long double x, long double y);
 
-double ceil(double x);
-float ceilf(float x);
-long double ceill(long double x);
+__WASMICC_MATH3(fabs)
+__WASMICC_MATH3(floor)
+__WASMICC_MATH3(ceil)
+__WASMICC_MATH3(trunc)
+__WASMICC_MATH3(round)
+__WASMICC_MATH3(rint)
+__WASMICC_MATH3(nearbyint)
+__WASMICC_MATH3(sqrt)
+__WASMICC_MATH3(cbrt)
+__WASMICC_MATH3(sin)
+__WASMICC_MATH3(cos)
+__WASMICC_MATH3(tan)
+__WASMICC_MATH3(asin)
+__WASMICC_MATH3(acos)
+__WASMICC_MATH3(atan)
+__WASMICC_MATH3(sinh)
+__WASMICC_MATH3(cosh)
+__WASMICC_MATH3(tanh)
+__WASMICC_MATH3(asinh)
+__WASMICC_MATH3(acosh)
+__WASMICC_MATH3(atanh)
+__WASMICC_MATH3(exp)
+__WASMICC_MATH3(exp2)
+__WASMICC_MATH3(expm1)
+__WASMICC_MATH3(log)
+__WASMICC_MATH3(log2)
+__WASMICC_MATH3(log10)
+__WASMICC_MATH3(log1p)
+__WASMICC_MATH3(logb)
+__WASMICC_MATH3(erf)
+__WASMICC_MATH3(erfc)
+__WASMICC_MATH3(tgamma)
+__WASMICC_MATH3(lgamma)
 
-double trunc(double x);
-float truncf(float x);
-long double truncl(long double x);
-
-double round(double x);
-float roundf(float x);
-long double roundl(long double x);
-
-double rint(double x);
-float rintf(float x);
-long double rintl(long double x);
-
-double fmod(double x, double y);
-float fmodf(float x, float y);
-long double fmodl(long double x, long double y);
-
-double copysign(double x, double y);
-float copysignf(float x, float y);
-long double copysignl(long double x, long double y);
-
-double fmin(double x, double y);
-float fminf(float x, float y);
-long double fminl(long double x, long double y);
-
-double fmax(double x, double y);
-float fmaxf(float x, float y);
-long double fmaxl(long double x, long double y);
-
-double fdim(double x, double y);
-float fdimf(float x, float y);
-long double fdiml(long double x, long double y);
+__WASMICC_MATH3_2(fmod)
+__WASMICC_MATH3_2(remainder)
+__WASMICC_MATH3_2(copysign)
+__WASMICC_MATH3_2(fmin)
+__WASMICC_MATH3_2(fmax)
+__WASMICC_MATH3_2(fdim)
+__WASMICC_MATH3_2(hypot)
+__WASMICC_MATH3_2(atan2)
+__WASMICC_MATH3_2(pow)
+__WASMICC_MATH3_2(nextafter)
 
 double fma(double x, double y, double z);
 float fmaf(float x, float y, float z);
 long double fmal(long double x, long double y, long double z);
 
-double sqrt(double x);
-float sqrtf(float x);
-long double sqrtl(long double x);
-
-double cbrt(double x);
-float cbrtf(float x);
-long double cbrtl(long double x);
-
-double hypot(double x, double y);
-float hypotf(float x, float y);
-long double hypotl(long double x, long double y);
-
-double sin(double x);
-float sinf(float x);
-long double sinl(long double x);
-
-double cos(double x);
-float cosf(float x);
-long double cosl(long double x);
-
-double tan(double x);
-float tanf(float x);
-long double tanl(long double x);
-
-double asin(double x);
-float asinf(float x);
-long double asinl(long double x);
-
-double acos(double x);
-float acosf(float x);
-long double acosl(long double x);
-
-double atan(double x);
-float atanf(float x);
-long double atanl(long double x);
-
-double atan2(double y, double x);
-float atan2f(float y, float x);
-long double atan2l(long double y, long double x);
-
-double sinh(double x);
-float sinhf(float x);
-long double sinhl(long double x);
-
-double cosh(double x);
-float coshf(float x);
-long double coshl(long double x);
-
-double tanh(double x);
-float tanhf(float x);
-long double tanhl(long double x);
-
-double exp(double x);
-float expf(float x);
-long double expl(long double x);
-
-double exp2(double x);
-float exp2f(float x);
-long double exp2l(long double x);
-
-double expm1(double x);
-float expm1f(float x);
-long double expm1l(long double x);
-
-double log(double x);
-float logf(float x);
-long double logl(long double x);
-
-double log2(double x);
-float log2f(float x);
-long double log2l(long double x);
-
-double log10(double x);
-float log10f(float x);
-long double log10l(long double x);
-
-double log1p(double x);
-float log1pf(float x);
-long double log1pl(long double x);
-
-double pow(double x, double y);
-float powf(float x, float y);
-long double powl(long double x, long double y);
-
 double ldexp(double x, int exp);
 float ldexpf(float x, int exp);
 long double ldexpl(long double x, int exp);
-
-double frexp(double x, int *exp);
-float frexpf(float x, int *exp);
-long double frexpl(long double x, int *exp);
-
-double modf(double x, double *iptr);
-float modff(float x, float *iptr);
-long double modfl(long double x, long double *iptr);
-
 double scalbn(double x, int n);
 float scalbnf(float x, int n);
 long double scalbnl(long double x, int n);
+double scalbln(double x, long n);
+float scalblnf(float x, long n);
+long double scalblnl(long double x, long n);
+double frexp(double x, int *exp);
+float frexpf(float x, int *exp);
+long double frexpl(long double x, int *exp);
+double modf(double x, double *iptr);
+float modff(float x, float *iptr);
+long double modfl(long double x, long double *iptr);
+double remquo(double x, double y, int *quo);
+float remquof(float x, float y, int *quo);
+long double remquol(long double x, long double y, int *quo);
+int ilogb(double x);
+int ilogbf(float x);
+int ilogbl(long double x);
+long lround(double x);
+long lroundf(float x);
+long lroundl(long double x);
+long long llround(double x);
+long long llroundf(float x);
+long long llroundl(long double x);
+long lrint(double x);
+long lrintf(float x);
+long lrintl(long double x);
+long long llrint(double x);
+long long llrintf(float x);
+long long llrintl(long double x);
+double nan(const char *tag);
+float nanf(const char *tag);
+long double nanl(const char *tag);
+double nexttoward(double x, long double y);
+float nexttowardf(float x, long double y);
+long double nexttowardl(long double x, long double y);
+
+#undef __WASMICC_MATH3
+#undef __WASMICC_MATH3_2
 
 #endif /* _WASMICC_MATH_H */

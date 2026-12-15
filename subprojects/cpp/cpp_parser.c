@@ -111,6 +111,49 @@ typedef struct cpp_parser {
     size_t inst_cap;
 } cpp_parser;
 
+static int cpp_hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+    if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+    return -1;
+}
+
+/** Decodes one character or escape sequence of a literal body; returns its byte value. */
+static int cpp_decode_char(const char *s, size_t len, size_t *io_pos)
+{
+    size_t i = *io_pos;
+    unsigned char ch = (unsigned char)s[i++];
+    int v = 0, cnt = 0;
+    if (ch != '\\' || i >= len) { *io_pos = i; return ch; }
+    ch = (unsigned char)s[i++];
+    switch (ch) {
+    case 'a': v = '\a'; break;
+    case 'b': v = '\b'; break;
+    case 'f': v = '\f'; break;
+    case 'n': v = '\n'; break;
+    case 'r': v = '\r'; break;
+    case 't': v = '\t'; break;
+    case 'v': v = '\v'; break;
+    case 'x':
+        while (i < len && cpp_hex_digit(s[i]) >= 0) { v = (v << 4) | cpp_hex_digit(s[i]); i++; }
+        v &= 0xff;
+        break;
+    default:
+        if (ch >= '0' && ch <= '7') {
+            v = ch - '0';
+            cnt = 1;
+            while (cnt < 3 && i < len && s[i] >= '0' && s[i] <= '7') { v = (v << 3) | (s[i] - '0'); i++; cnt++; }
+            v &= 0xff;
+        } else {
+            v = ch; /* \\ \' \" \? and unknown escapes */
+        }
+        break;
+    }
+    *io_pos = i;
+    return v;
+}
+
 static const wasmicc_tok *peek(const cpp_parser *p)
 {
     static const wasmicc_tok gt_tok = {
@@ -2693,25 +2736,33 @@ static wasmicc_cpp_expr *parse_primary(cpp_parser *p)
     }
     if (t->kind == WASMICC_TOK_CHAR_LIT) {
         wasmicc_cpp_expr *e = alloc_expr(p, WASMICC_CPPEXPR_INT_LIT, t->span);
+        size_t q = 0u, pos;
         advance(p);
         e->type = wasmicc_cpp_type_prim(WASMICC_CPPTYPE_CHAR);
-        e->as.int_lit.val = t->text_len >= 2u ? (unsigned char)t->text[1] : 0;
+        while (q < t->text_len && t->text[q] != '\'') q++;
+        pos = q + 1u;
+        e->as.int_lit.val = pos < t->text_len ? (signed char)cpp_decode_char(t->text, t->text_len - 1u, &pos) : 0;
         return e;
     }
     if (t->kind == WASMICC_TOK_STR_LIT) {
         wasmicc_cpp_expr *e = alloc_expr(p, WASMICC_CPPEXPR_STR_LIT, t->span);
-        advance(p);
+        size_t total = 0u, n = 0u, k;
+        uint8_t *buf;
+        /* Adjacent literals are joined; the decoded size never exceeds the source size. */
+        for (k = p->pos; k < p->count && p->tokens[k].kind == WASMICC_TOK_STR_LIT; ++k) total += p->tokens[k].text_len;
+        buf = (uint8_t *)wasmicc_arena_alloc(p->arena, total + 1u);
         e->type = wasmicc_cpp_type_ptr(p->arena, wasmicc_cpp_type_prim(WASMICC_CPPTYPE_CHAR));
-        if (t->text_len >= 2u) {
-            size_t slen = t->text_len - 2u;
-            uint8_t *buf = (uint8_t *)wasmicc_arena_alloc(p->arena, slen + 1u);
-            if (buf != NULL) {
-                memcpy(buf, t->text + 1u, slen);
-                buf[slen] = '\0';
-            }
-            e->as.str_lit.bytes = buf;
-            e->as.str_lit.len = slen + 1u;
+        while (peek(p)->kind == WASMICC_TOK_STR_LIT) {
+            const wasmicc_tok *st = peek(p);
+            size_t q = 0u, pos, end = st->text_len > 0u ? st->text_len - 1u : 0u;
+            while (q < st->text_len && st->text[q] != '"') q++;
+            pos = q + 1u;
+            while (pos < end && buf != NULL) buf[n++] = (uint8_t)cpp_decode_char(st->text, end, &pos);
+            advance(p);
         }
+        if (buf != NULL) buf[n] = '\0';
+        e->as.str_lit.bytes = buf;
+        e->as.str_lit.len = n + 1u;
         return e;
     }
     if (match_punct(p, WASMICC_CPPPUNCT_LPAREN)) {
@@ -3735,7 +3786,8 @@ static wasmicc_cpp_stmt *parse_stmt(cpp_parser *p)
     if (match_kw(p, WASMICC_CPPKW_DO)) {
         wasmicc_cpp_stmt *s = alloc_stmt(p, WASMICC_CPPSTMT_DO_WHILE, t->span);
         s->as.while_stmt.body = parse_stmt(p);
-        expect_punct(p, WASMICC_CPPPUNCT_LPAREN, "expected '('", "insert '('"); /* after while */
+        if (!match_kw(p, WASMICC_CPPKW_WHILE)) error_at(p, peek(p)->span, "expected 'while'", "insert 'while'");
+        expect_punct(p, WASMICC_CPPPUNCT_LPAREN, "expected '('", "insert '('");
         s->as.while_stmt.cond = parse_expr(p);
         expect_punct(p, WASMICC_CPPPUNCT_RPAREN, "expected ')'", "insert ')'");
         expect_punct(p, WASMICC_CPPPUNCT_SEMI, "expected ';'", "insert ';'");

@@ -2,6 +2,7 @@
 #include "driver/driver.h"
 #include "pp/lexer.h"
 
+#include <stdint.h>
 #include <string.h>
 
 struct wasmicc_macro {
@@ -207,6 +208,40 @@ void wasmicc_pp_init(
     wasmicc_pp_define(pp, "__SIZEOF_DOUBLE__", "8");
     wasmicc_pp_define(pp, "__SIZEOF_LONG_DOUBLE__", "8");
     wasmicc_pp_define(pp, "__SIZEOF_SIZE_T__", "4");
+    {
+        /* Further target macros with Clang's wasm32 values. */
+        static const char *const extra[][2] = {
+            { "__wasm", "1" }, { "__ILP32__", "1" }, { "_ILP32", "1" }, { "__LITTLE_ENDIAN__", "1" },
+            { "__ORDER_PDP_ENDIAN__", "3412" }, { "__SIZEOF_WCHAR_T__", "4" }, { "__SIZEOF_WINT_T__", "4" },
+            { "__SIZEOF_PTRDIFF_T__", "4" }, { "__BIGGEST_ALIGNMENT__", "16" }, { "__FLT_EVAL_METHOD__", "0" },
+            { "__SCHAR_MAX__", "127" }, { "__SHRT_MAX__", "32767" }, { "__INT_MAX__", "2147483647" },
+            { "__LONG_MAX__", "2147483647L" }, { "__LONG_LONG_MAX__", "9223372036854775807LL" },
+            { "__WCHAR_MAX__", "2147483647" }, { "__WCHAR_MIN__", "(-2147483647-1)" },
+            { "__INTMAX_MAX__", "9223372036854775807LL" }, { "__UINTMAX_MAX__", "18446744073709551615ULL" },
+            { "__SIZE_MAX__", "4294967295UL" }, { "__PTRDIFF_MAX__", "2147483647L" },
+            { "__INTPTR_MAX__", "2147483647L" }, { "__UINTPTR_MAX__", "4294967295UL" },
+            { "__SIZE_TYPE__", "long unsigned int" }, { "__PTRDIFF_TYPE__", "long int" },
+            { "__INTPTR_TYPE__", "long int" }, { "__UINTPTR_TYPE__", "long unsigned int" },
+            { "__INTMAX_TYPE__", "long long int" }, { "__UINTMAX_TYPE__", "long long unsigned int" },
+            { "__WCHAR_TYPE__", "int" }, { "__WINT_TYPE__", "int" },
+            { "__CHAR16_TYPE__", "unsigned short" }, { "__CHAR32_TYPE__", "unsigned int" },
+            { "__INT8_TYPE__", "signed char" }, { "__INT16_TYPE__", "short" }, { "__INT32_TYPE__", "int" },
+            { "__INT64_TYPE__", "long long int" }, { "__UINT8_TYPE__", "unsigned char" },
+            { "__UINT16_TYPE__", "unsigned short" }, { "__UINT32_TYPE__", "unsigned int" },
+            { "__UINT64_TYPE__", "long long unsigned int" }, { "__INT8_MAX__", "127" },
+            { "__INT16_MAX__", "32767" }, { "__INT32_MAX__", "2147483647" },
+            { "__INT64_MAX__", "9223372036854775807LL" }, { "__UINT8_MAX__", "255" },
+            { "__UINT16_MAX__", "65535" }, { "__UINT32_MAX__", "4294967295U" },
+            { "__UINT64_MAX__", "18446744073709551615ULL" }, { "__STDC_UTF_16__", "1" },
+            { "__STDC_UTF_32__", "1" }, { "__USER_LABEL_PREFIX__", "" },
+            { "__FLT_MANT_DIG__", "24" }, { "__DBL_MANT_DIG__", "53" }, { "__FLT_DIG__", "6" },
+            { "__DBL_DIG__", "15" }, { "__FLT_RADIX__", "2" }
+        };
+        size_t k;
+        for (k = 0u; k < sizeof(extra) / sizeof(extra[0]); ++k) {
+            wasmicc_pp_define(pp, extra[k][0], extra[k][1]);
+        }
+    }
 }
 
 int wasmicc_pp_define(wasmicc_pp *pp, const char *name, const char *value)
@@ -345,7 +380,9 @@ static wasmicc_tok wasmicc_pp_stringize(
         }
         for (j = 0u; j < arg[i].text_len; ++j) {
             char ch = arg[i].text[j];
-            if (ch == '"' || ch == '\\') {
+            /* Only string and character literals get their quotes and backslashes escaped. */
+            int lit = arg[i].kind == WASMICC_TOK_STR_LIT || arg[i].kind == WASMICC_TOK_CHAR_LIT;
+            if (lit && (ch == '"' || ch == '\\')) {
                 buf[pos++] = '\\';
             }
             buf[pos++] = ch;
@@ -425,6 +462,8 @@ static int wasmicc_pp_expand_func_macro(
     size_t arg_start;
     wasmicc_tok_buf body_out;
     size_t b;
+    size_t vaopt_close = (size_t)-1;
+    int placemarker = 0; /* last output came from an empty argument before ## */
 
     if (pos >= in_count || !wasmicc_tok_is_punct(&in[pos], "(")) {
         return 0;
@@ -483,6 +522,29 @@ static int wasmicc_pp_expand_func_macro(
     for (b = 0u; b < m->body_count; ++b) {
         const wasmicc_tok *bt = &m->body[b];
 
+        /* C23 __VA_OPT__(content): content when the variable arguments are non-empty, else nothing. */
+        if (b == vaopt_close) {
+            vaopt_close = (size_t)-1;
+            continue;
+        }
+        if (m->is_variadic && wasmicc_tok_is_ident_str(bt, "__VA_OPT__") &&
+            b + 1u < m->body_count && wasmicc_tok_is_punct(&m->body[b + 1u], "(")) {
+            size_t close = b + 2u;
+            int d = 1;
+            int has_va = arg_cap > 0u && arg_lens[arg_cap - 1u] > 0u;
+            for (; close < m->body_count; ++close) {
+                if (wasmicc_tok_is_punct(&m->body[close], "(")) d++;
+                else if (wasmicc_tok_is_punct(&m->body[close], ")") && --d == 0) break;
+            }
+            if (has_va) {
+                vaopt_close = close;
+                b++; /* skip '('; the loop continues with the content */
+            } else {
+                b = close;
+            }
+            continue;
+        }
+
         /* Stringize: #param */
         if (wasmicc_tok_is_punct(bt, "#") && b + 1u < m->body_count) {
             int p_idx = wasmicc_macro_find_param(m, &m->body[b + 1u]);
@@ -496,9 +558,36 @@ static int wasmicc_pp_expand_func_macro(
                     str_tok.flags = bt->flags;
                 }
                 wasmicc_tok_buf_push(&body_out, &str_tok);
+                placemarker = 0;
                 b++;
                 continue;
             }
+        }
+
+        /* Token paste with an empty left operand (placemarker): the right operand stands alone. */
+        if (wasmicc_tok_is_punct(bt, "##") && placemarker && b + 1u < m->body_count) {
+            const wasmicc_tok *rhs_bt = &m->body[b + 1u];
+            int p_idx = wasmicc_macro_find_param(m, rhs_bt);
+            if (p_idx >= 0) {
+                const wasmicc_tok *ap = (size_t)p_idx < arg_cap ? arg_ptrs[p_idx] : NULL;
+                size_t al = (size_t)p_idx < arg_cap ? arg_lens[p_idx] : 0u;
+                size_t k;
+                for (k = 0u; k < al; ++k) {
+                    wasmicc_tok t = ap[k];
+                    t.span = call_span;
+                    if (body_out.count == 0u) t.flags = call_flags;
+                    wasmicc_tok_buf_push(&body_out, &t);
+                }
+                placemarker = (al == 0u);
+            } else {
+                wasmicc_tok t = *rhs_bt;
+                t.span = call_span;
+                if (body_out.count == 0u) t.flags = call_flags;
+                wasmicc_tok_buf_push(&body_out, &t);
+                placemarker = 0;
+            }
+            b++;
+            continue;
         }
 
         /* Token paste: lhs ## rhs */
@@ -547,11 +636,14 @@ static int wasmicc_pp_expand_func_macro(
                         }
                         wasmicc_tok_buf_push(&body_out, &t);
                     }
+                    placemarker = (al == 0u);
                 } else if (al > 0u && ap != NULL) {
                     size_t before = body_out.count;
+                    placemarker = 0;
                     wasmicc_pp_expand_range(pp, ap, al, &body_out);
                     if (body_out.count > before) {
-                        body_out.items[before].flags = (before == 0u) ? call_flags : bt->flags;
+                        body_out.items[before].flags = (uint8_t)(((before == 0u) ? call_flags : bt->flags) |
+                            (body_out.items[before].flags & (WASMICC_TOK_FROM_MACRO | WASMICC_TOK_NOEXPAND)));
                     }
                 }
                 continue;
@@ -569,6 +661,7 @@ static int wasmicc_pp_expand_func_macro(
                 t.flags = (uint8_t)(call_flags | (t.flags & WASMICC_TOK_FROM_MACRO));
             }
             wasmicc_tok_buf_push(&body_out, &t);
+            placemarker = 0;
         }
     }
 
@@ -607,6 +700,16 @@ static int wasmicc_pp_expand_range(
     while (i < in_count) {
         const wasmicc_tok *tok = &in[i];
         if (tok->kind == WASMICC_TOK_IDENT) {
+            if (wasmicc_tok_is_ident_str(tok, "_Pragma") &&
+                i + 1u < in_count && wasmicc_tok_is_punct(&in[i + 1u], "(")) {
+                /* _Pragma("...") is the operator form of #pragma; like unknown #pragma lines it is dropped. */
+                size_t j = i + 2u;
+                while (j < in_count && !wasmicc_tok_is_punct(&in[j], ")")) j++;
+                if (j < in_count) {
+                    i = j + 1u;
+                    continue;
+                }
+            }
             if (wasmicc_tok_is_ident_str(tok, "__LINE__")) {
                 wasmicc_loc loc = wasmicc_source_locate(pp->src, tok->span);
                 int32_t adj = (int32_t)loc.line + pp->line_bias;
@@ -623,17 +726,23 @@ static int wasmicc_pp_expand_range(
             }
             if (wasmicc_tok_is_ident_str(tok, "__FILE__")) {
                 wasmicc_loc loc = wasmicc_source_locate(pp->src, tok->span);
-                size_t flen = strlen(loc.filename);
-                char *quoted = (char *)wasmicc_arena_alloc(pp->arena, flen + 3u);
+                const char *fname = (pp->file_override != NULL && tok->span.file_id == pp->file_override_fid)
+                    ? pp->file_override : loc.filename;
+                size_t flen = strlen(fname), k, q = 0u;
+                /* Escape backslashes (Windows paths) and quotes so the literal spells the path. */
+                char *quoted = (char *)wasmicc_arena_alloc(pp->arena, flen * 2u + 3u);
                 wasmicc_tok t = *tok;
                 if (quoted != NULL) {
-                    quoted[0] = '"';
-                    memcpy(quoted + 1u, loc.filename, flen);
-                    quoted[flen + 1u] = '"';
-                    quoted[flen + 2u] = '\0';
+                    quoted[q++] = '"';
+                    for (k = 0u; k < flen; ++k) {
+                        if (fname[k] == '\\' || fname[k] == '"') quoted[q++] = '\\';
+                        quoted[q++] = fname[k];
+                    }
+                    quoted[q++] = '"';
+                    quoted[q] = '\0';
                     t.kind = WASMICC_TOK_STR_LIT;
                     t.text = quoted;
-                    t.text_len = (uint32_t)(flen + 2u);
+                    t.text_len = (uint32_t)q;
                 }
                 wasmicc_tok_buf_push(out, &t);
                 i++;
@@ -641,7 +750,16 @@ static int wasmicc_pp_expand_range(
             }
 
             {
-                wasmicc_macro *m = wasmicc_pp_find_macro(pp, tok->text, tok->text_len);
+                wasmicc_macro *m = (tok->flags & WASMICC_TOK_NOEXPAND)
+                    ? NULL : wasmicc_pp_find_macro(pp, tok->text, tok->text_len);
+                if (m != NULL && m->is_active) {
+                    /* Self-reference inside its own expansion: paint it so later rescans skip it too. */
+                    wasmicc_tok painted = *tok;
+                    painted.flags |= WASMICC_TOK_NOEXPAND;
+                    wasmicc_tok_buf_push(out, &painted);
+                    i++;
+                    continue;
+                }
                 if (m != NULL && !m->is_active) {
                     if (m->is_func) {
                         if (i + 1u < in_count && wasmicc_tok_is_punct(&in[i + 1u], "(")) {
@@ -653,10 +771,34 @@ static int wasmicc_pp_expand_range(
                     } else {
                         size_t before = out->count;
                         size_t k;
+                        const wasmicc_tok *body = m->body;
+                        size_t body_count = m->body_count;
+                        size_t bi;
+                        for (bi = 1u; bi + 1u < m->body_count; ++bi) {
+                            if (wasmicc_tok_is_punct(&m->body[bi], "##")) break;
+                        }
+                        if (bi + 1u < m->body_count) {
+                            /* Object-like body with ## (e.g. # ## #): paste before rescanning. */
+                            wasmicc_tok_buf pasted;
+                            memset(&pasted, 0, sizeof(pasted));
+                            pasted.arena = pp->arena;
+                            for (bi = 0u; bi < m->body_count; ++bi) {
+                                if (wasmicc_tok_is_punct(&m->body[bi], "##") && pasted.count > 0u &&
+                                    bi + 1u < m->body_count) {
+                                    pasted.items[pasted.count - 1u] = wasmicc_pp_paste(
+                                        pp, &pasted.items[pasted.count - 1u], &m->body[bi + 1u], tok->span);
+                                    bi++;
+                                } else {
+                                    wasmicc_tok_buf_push(&pasted, &m->body[bi]);
+                                }
+                            }
+                            body = pasted.items;
+                            body_count = pasted.count;
+                        }
                         m->is_active = 1;
                         pp->macro_depth++;
-                        if (m->body_count > 0u) {
-                            wasmicc_pp_expand_range(pp, m->body, m->body_count, out);
+                        if (body_count > 0u) {
+                            wasmicc_pp_expand_range(pp, body, body_count, out);
                         }
                         pp->macro_depth--;
                         m->is_active = 0;
@@ -668,7 +810,8 @@ static int wasmicc_pp_expand_range(
                             out->items[k].span = tok->span;
                         }
                         if (out->count > before) {
-                            out->items[before].flags = (uint8_t)(tok->flags | (out->items[before].flags & WASMICC_TOK_FROM_MACRO));
+                            out->items[before].flags = (uint8_t)(tok->flags |
+                                (out->items[before].flags & (WASMICC_TOK_FROM_MACRO | WASMICC_TOK_NOEXPAND)));
                         }
                         i++;
                         continue;
@@ -684,16 +827,18 @@ static int wasmicc_pp_expand_range(
 }
 
 /* ---------- #if integer constant expression evaluator ---------- */
+/* Values are intmax_t / uintmax_t (64-bit); e->u marks the last result as unsigned (C11 6.10.1p4). */
 
 typedef struct wasmicc_if_eval {
     const wasmicc_tok *toks;
     size_t count;
     size_t pos;
+    int u;
 } wasmicc_if_eval;
 
 static int64_t wasmicc_eval_ternary(wasmicc_if_eval *e);
 
-static int64_t wasmicc_parse_int_lit(const char *s, size_t len)
+static int64_t wasmicc_parse_int_lit(const char *s, size_t len, int *is_unsigned)
 {
     uint64_t val = 0u;
     size_t i = 0u;
@@ -731,31 +876,63 @@ static int64_t wasmicc_parse_int_lit(const char *s, size_t len)
         }
         val = val * (uint64_t)base + (uint64_t)d;
     }
+    *is_unsigned = val > 0x7fffffffffffffffULL;
+    for (; i < len; ++i) {
+        if (s[i] == 'u' || s[i] == 'U') *is_unsigned = 1;
+    }
     return (int64_t)val;
 }
 
+/** Character constant value with escapes; plain char is signed (like Clang on wasm32). */
 static int64_t wasmicc_parse_char_lit(const char *s, size_t len)
 {
-    if (len < 3u || s[0] != '\'') {
-        return 0;
-    }
-    if (s[1] == '\\' && len >= 4u) {
-        switch (s[2]) {
-        case 'n': return '\n';
-        case 'r': return '\r';
-        case 't': return '\t';
-        case '0': return '\0';
-        case '\\': return '\\';
-        case '\'': return '\'';
-        default: return (unsigned char)s[2];
+    size_t i = 0u;
+    int wide = 0;
+    uint32_t v = 0u;
+    while (i < len && s[i] != '\'') { wide = 1; i++; }
+    i++;
+    if (i >= len) return 0;
+    if (s[i] == '\\' && i + 1u < len) {
+        char c = s[i + 1u];
+        i += 2u;
+        switch (c) {
+        case 'n': v = '\n'; break;
+        case 'r': v = '\r'; break;
+        case 't': v = '\t'; break;
+        case 'a': v = 7u; break;
+        case 'b': v = 8u; break;
+        case 'f': v = 12u; break;
+        case 'v': v = 11u; break;
+        case 'x':
+            while (i < len) {
+                char h = s[i];
+                int d = (h >= '0' && h <= '9') ? h - '0' : (h >= 'a' && h <= 'f') ? h - 'a' + 10 :
+                        (h >= 'A' && h <= 'F') ? h - 'A' + 10 : -1;
+                if (d < 0) break;
+                v = v * 16u + (uint32_t)d;
+                i++;
+            }
+            break;
+        default:
+            if (c >= '0' && c <= '7') {
+                int k;
+                v = (uint32_t)(c - '0');
+                for (k = 0; k < 2 && i < len && s[i] >= '0' && s[i] <= '7'; ++k, ++i) v = v * 8u + (uint32_t)(s[i] - '0');
+            } else {
+                v = (unsigned char)c;
+            }
+            break;
         }
+    } else {
+        v = (unsigned char)s[i];
     }
-    return (unsigned char)s[1];
+    return wide ? (int64_t)v : (int64_t)(signed char)(unsigned char)v;
 }
 
 static int64_t wasmicc_eval_primary(wasmicc_if_eval *e)
 {
     const wasmicc_tok *t;
+    e->u = 0;
     if (e->pos >= e->count) {
         return 0;
     }
@@ -771,7 +948,7 @@ static int64_t wasmicc_eval_primary(wasmicc_if_eval *e)
     }
     if (t->kind == WASMICC_TOK_INT_LIT) {
         e->pos++;
-        return wasmicc_parse_int_lit(t->text, t->text_len);
+        return wasmicc_parse_int_lit(t->text, t->text_len, &e->u);
     }
     if (t->kind == WASMICC_TOK_CHAR_LIT) {
         e->pos++;
@@ -792,17 +969,21 @@ static int64_t wasmicc_eval_unary(wasmicc_if_eval *e)
 {
     if (e->pos < e->count) {
         const wasmicc_tok *t = &e->toks[e->pos];
+        int64_t v;
         if (wasmicc_tok_is_punct(t, "+")) {
             e->pos++;
             return wasmicc_eval_unary(e);
         }
         if (wasmicc_tok_is_punct(t, "-")) {
             e->pos++;
-            return -wasmicc_eval_unary(e);
+            v = wasmicc_eval_unary(e);
+            return (int64_t)(0u - (uint64_t)v);
         }
         if (wasmicc_tok_is_punct(t, "!")) {
             e->pos++;
-            return !wasmicc_eval_unary(e);
+            v = wasmicc_eval_unary(e);
+            e->u = 0;
+            return !v;
         }
         if (wasmicc_tok_is_punct(t, "~")) {
             e->pos++;
@@ -812,151 +993,88 @@ static int64_t wasmicc_eval_unary(wasmicc_if_eval *e)
     return wasmicc_eval_primary(e);
 }
 
-static int64_t wasmicc_eval_mul(wasmicc_if_eval *e)
+/** Apply a binary operator with the usual arithmetic conversions; sets e->u for the result. */
+static int64_t wasmicc_eval_apply(wasmicc_if_eval *e, const char *op, int64_t l, int lu, int64_t r, int ru)
 {
-    int64_t v = wasmicc_eval_unary(e);
-    while (e->pos < e->count) {
-        const wasmicc_tok *t = &e->toks[e->pos];
-        if (wasmicc_tok_is_punct(t, "*")) {
-            e->pos++;
-            v *= wasmicc_eval_unary(e);
-        } else if (wasmicc_tok_is_punct(t, "/")) {
-            int64_t r;
-            e->pos++;
-            r = wasmicc_eval_unary(e);
-            v = (r != 0) ? (v / r) : 0;
-        } else if (wasmicc_tok_is_punct(t, "%")) {
-            int64_t r;
-            e->pos++;
-            r = wasmicc_eval_unary(e);
-            v = (r != 0) ? (v % r) : 0;
-        } else {
-            break;
-        }
+    int u = lu || ru;
+    uint64_t a = (uint64_t)l, b = (uint64_t)r;
+    e->u = u;
+    if (strcmp(op, "*") == 0) return (int64_t)(a * b);
+    if (strcmp(op, "/") == 0) {
+        if (r == 0) return 0;
+        if (u) return (int64_t)(a / b);
+        return (l == INT64_MIN && r == -1) ? l : l / r;
     }
-    return v;
+    if (strcmp(op, "%") == 0) {
+        if (r == 0) return 0;
+        if (u) return (int64_t)(a % b);
+        return (l == INT64_MIN && r == -1) ? 0 : l % r;
+    }
+    if (strcmp(op, "+") == 0) return (int64_t)(a + b);
+    if (strcmp(op, "-") == 0) return (int64_t)(a - b);
+    if (strcmp(op, "<<") == 0) { e->u = lu; return (r >= 0 && r < 64) ? (int64_t)(a << (unsigned)r) : 0; }
+    if (strcmp(op, ">>") == 0) {
+        e->u = lu;
+        if (r < 0 || r >= 64) return 0;
+        return lu ? (int64_t)(a >> (unsigned)r) : (l >> (unsigned)r);
+    }
+    e->u = 0;
+    if (strcmp(op, "<") == 0) return u ? a < b : l < r;
+    if (strcmp(op, "<=") == 0) return u ? a <= b : l <= r;
+    if (strcmp(op, ">") == 0) return u ? a > b : l > r;
+    if (strcmp(op, ">=") == 0) return u ? a >= b : l >= r;
+    if (strcmp(op, "==") == 0) return a == b;
+    if (strcmp(op, "!=") == 0) return a != b;
+    e->u = u;
+    if (strcmp(op, "&") == 0) return (int64_t)(a & b);
+    if (strcmp(op, "^") == 0) return (int64_t)(a ^ b);
+    if (strcmp(op, "|") == 0) return (int64_t)(a | b);
+    return 0;
 }
 
-static int64_t wasmicc_eval_add(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_mul(e);
-    while (e->pos < e->count) {
-        const wasmicc_tok *t = &e->toks[e->pos];
-        if (wasmicc_tok_is_punct(t, "+")) {
-            e->pos++;
-            v += wasmicc_eval_mul(e);
-        } else if (wasmicc_tok_is_punct(t, "-")) {
-            e->pos++;
-            v -= wasmicc_eval_mul(e);
-        } else {
-            break;
-        }
-    }
-    return v;
-}
+/* Binary precedence levels, loosest last; each level lists its operators. */
+static const char *const wasmicc_if_levels[][5] = {
+    { "*", "/", "%", NULL, NULL },
+    { "+", "-", NULL, NULL, NULL },
+    { "<<", ">>", NULL, NULL, NULL },
+    { "<", "<=", ">", ">=", NULL },
+    { "==", "!=", NULL, NULL, NULL },
+    { "&", NULL, NULL, NULL, NULL },
+    { "^", NULL, NULL, NULL, NULL },
+    { "|", NULL, NULL, NULL, NULL }
+};
 
-static int64_t wasmicc_eval_shift(wasmicc_if_eval *e)
+static int64_t wasmicc_eval_level(wasmicc_if_eval *e, int level)
 {
-    int64_t v = wasmicc_eval_add(e);
-    while (e->pos < e->count) {
-        const wasmicc_tok *t = &e->toks[e->pos];
-        if (wasmicc_tok_is_punct(t, "<<")) {
-            int64_t r;
-            e->pos++;
-            r = wasmicc_eval_add(e);
-            v = (r >= 0 && r < 64) ? (int64_t)((uint64_t)v << (unsigned)r) : 0;
-        } else if (wasmicc_tok_is_punct(t, ">>")) {
-            int64_t r;
-            e->pos++;
-            r = wasmicc_eval_add(e);
-            v = (r >= 0 && r < 64) ? (v >> (unsigned)r) : 0;
-        } else {
-            break;
+    int64_t v = level == 0 ? wasmicc_eval_unary(e) : wasmicc_eval_level(e, level - 1);
+    for (;;) {
+        const char *op = NULL;
+        int k, lu = e->u;
+        int64_t r;
+        if (e->pos >= e->count) break;
+        for (k = 0; k < 5 && wasmicc_if_levels[level][k] != NULL; ++k) {
+            if (wasmicc_tok_is_punct(&e->toks[e->pos], wasmicc_if_levels[level][k])) {
+                op = wasmicc_if_levels[level][k];
+                break;
+            }
         }
-    }
-    return v;
-}
-
-static int64_t wasmicc_eval_rel(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_shift(e);
-    while (e->pos < e->count) {
-        const wasmicc_tok *t = &e->toks[e->pos];
-        if (wasmicc_tok_is_punct(t, "<")) {
-            e->pos++;
-            v = v < wasmicc_eval_shift(e);
-        } else if (wasmicc_tok_is_punct(t, "<=")) {
-            e->pos++;
-            v = v <= wasmicc_eval_shift(e);
-        } else if (wasmicc_tok_is_punct(t, ">")) {
-            e->pos++;
-            v = v > wasmicc_eval_shift(e);
-        } else if (wasmicc_tok_is_punct(t, ">=")) {
-            e->pos++;
-            v = v >= wasmicc_eval_shift(e);
-        } else {
-            break;
-        }
-    }
-    return v;
-}
-
-static int64_t wasmicc_eval_eq(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_rel(e);
-    while (e->pos < e->count) {
-        const wasmicc_tok *t = &e->toks[e->pos];
-        if (wasmicc_tok_is_punct(t, "==")) {
-            e->pos++;
-            v = v == wasmicc_eval_rel(e);
-        } else if (wasmicc_tok_is_punct(t, "!=")) {
-            e->pos++;
-            v = v != wasmicc_eval_rel(e);
-        } else {
-            break;
-        }
-    }
-    return v;
-}
-
-static int64_t wasmicc_eval_bitand(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_eq(e);
-    while (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], "&")) {
+        if (op == NULL) break;
         e->pos++;
-        v &= wasmicc_eval_eq(e);
-    }
-    return v;
-}
-
-static int64_t wasmicc_eval_bitxor(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_bitand(e);
-    while (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], "^")) {
-        e->pos++;
-        v ^= wasmicc_eval_bitand(e);
-    }
-    return v;
-}
-
-static int64_t wasmicc_eval_bitor(wasmicc_if_eval *e)
-{
-    int64_t v = wasmicc_eval_bitxor(e);
-    while (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], "|")) {
-        e->pos++;
-        v |= wasmicc_eval_bitxor(e);
+        r = level == 0 ? wasmicc_eval_unary(e) : wasmicc_eval_level(e, level - 1);
+        v = wasmicc_eval_apply(e, op, v, lu, r, e->u);
     }
     return v;
 }
 
 static int64_t wasmicc_eval_logand(wasmicc_if_eval *e)
 {
-    int64_t v = wasmicc_eval_bitor(e);
+    int64_t v = wasmicc_eval_level(e, 7);
     while (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], "&&")) {
         int64_t r;
         e->pos++;
-        r = wasmicc_eval_bitor(e);
+        r = wasmicc_eval_level(e, 7);
         v = (v != 0) && (r != 0);
+        e->u = 0;
     }
     return v;
 }
@@ -969,6 +1087,7 @@ static int64_t wasmicc_eval_logor(wasmicc_if_eval *e)
         e->pos++;
         r = wasmicc_eval_logand(e);
         v = (v != 0) || (r != 0);
+        e->u = 0;
     }
     return v;
 }
@@ -979,12 +1098,15 @@ static int64_t wasmicc_eval_ternary(wasmicc_if_eval *e)
     if (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], "?")) {
         int64_t tval;
         int64_t fval;
+        int tu;
         e->pos++;
         tval = wasmicc_eval_ternary(e);
+        tu = e->u;
         if (e->pos < e->count && wasmicc_tok_is_punct(&e->toks[e->pos], ":")) {
             e->pos++;
         }
         fval = wasmicc_eval_ternary(e);
+        e->u = e->u || tu;
         return cond ? tval : fval;
     }
     return cond;
@@ -1240,6 +1362,7 @@ static int64_t wasmicc_pp_eval_if_expr(
     ev.toks = expanded.items;
     ev.count = expanded.count;
     ev.pos = 0u;
+    ev.u = 0;
     return wasmicc_eval_ternary(&ev);
 }
 
@@ -1718,6 +1841,22 @@ static int wasmicc_pp_process_file_internal(
                     }
                     continue;
                 }
+                if (wasmicc_tok_is_ident_str(dir, "elifdef") || wasmicc_tok_is_ident_str(dir, "elifndef")) {
+                    /* C23 */
+                    if (pp->if_depth > base_if_depth) {
+                        wasmicc_if_frame *f = &pp->if_stack[pp->if_depth - 1u];
+                        if (f->parent_active && !f->any_taken) {
+                            int is_def = (rest_count > 0u && rest[0].kind == WASMICC_TOK_IDENT &&
+                                wasmicc_pp_find_macro(pp, rest[0].text, rest[0].text_len) != NULL);
+                            int cond = wasmicc_tok_is_ident_str(dir, "elifndef") ? !is_def : is_def;
+                            f->active = cond;
+                            f->any_taken = cond;
+                        } else {
+                            f->active = 0;
+                        }
+                    }
+                    continue;
+                }
                 if (wasmicc_tok_is_ident_str(dir, "else")) {
                     if (pp->if_depth > base_if_depth) {
                         wasmicc_if_frame *f = &pp->if_stack[pp->if_depth - 1u];
@@ -1754,11 +1893,12 @@ static int wasmicc_pp_process_file_internal(
                     if (rest_count > 0u && wasmicc_tok_is_ident_str(&rest[0], "once")) {
                         wasmicc_pp_mark_once(pp, file_id);
                     }
-                } else if (wasmicc_tok_is_ident_str(dir, "error")) {
+                } else if (wasmicc_tok_is_ident_str(dir, "error") || wasmicc_tok_is_ident_str(dir, "warning")) {
                     if (pp->diags != NULL) {
+                        int is_warn = wasmicc_tok_is_ident_str(dir, "warning");
                         char ebuf[256];
-                        const char *prefix = "#error directive: ";
-                        size_t plen = 18u;
+                        const char *prefix = is_warn ? "#warning: " : "#error directive: ";
+                        size_t plen = strlen(prefix);
                         size_t pos = plen, k;
                         memcpy(ebuf, prefix, plen);
                         for (k = 0u; k < rest_count && pos + 2u < sizeof(ebuf); ++k) {
@@ -1771,8 +1911,8 @@ static int wasmicc_pp_process_file_internal(
                             }
                         }
                         ebuf[pos] = '\0';
-                        wasmicc_diag_add(pp->diags, WASMICC_DIAG_ERROR, dir->span,
-                            pos > plen ? ebuf : "#error directive", NULL);
+                        wasmicc_diag_add(pp->diags, is_warn ? WASMICC_DIAG_WARNING : WASMICC_DIAG_ERROR, dir->span,
+                            pos > plen ? ebuf : (is_warn ? "#warning" : "#error directive"), NULL);
                     }
                 } else if (wasmicc_tok_is_ident_str(dir, "line")) {
                     wasmicc_tok_buf line_exp;
@@ -1791,6 +1931,13 @@ static int wasmicc_pp_process_file_internal(
                         if (target > 0) {
                             wasmicc_loc dir_loc = wasmicc_source_locate(pp->src, dir->span);
                             pp->line_bias = target - (int32_t)(dir_loc.line + 1u);
+                        }
+                        if (line_exp.count > 1u && line_exp.items[1].kind == WASMICC_TOK_STR_LIT &&
+                            line_exp.items[1].text_len >= 2u) {
+                            /* #line N "name": later __FILE__ in this file spells name. */
+                            pp->file_override = wasmicc_arena_strndup(
+                                pp->arena, line_exp.items[1].text + 1, line_exp.items[1].text_len - 2u);
+                            pp->file_override_fid = dir->span.file_id;
                         }
                     }
                 }
@@ -1862,7 +2009,11 @@ int wasmicc_pp_process_file(
     out.count = 0u;
     out.cap = 0u;
 
-    ok = wasmicc_pp_process_file_internal(pp, file_id, &out);
+    ok = 1;
+    if (pp->prelude_file != WASMICC_FILE_INVALID) {
+        ok = wasmicc_pp_process_file_internal(pp, pp->prelude_file, &out);
+    }
+    ok = wasmicc_pp_process_file_internal(pp, file_id, &out) && ok;
     wasmicc_pp_classify_keywords(pp, &out);
 
     memset(&eof_tok, 0, sizeof(eof_tok));
@@ -1908,4 +2059,43 @@ void wasmicc_pp_dump(
     if (!first) {
         write_fn(user_data, 0, "\n", 1u);
     }
+}
+
+void wasmicc_pp_dump_macros(const wasmicc_pp *pp, wasmicc_write_fn write_fn, void *user_data)
+{
+    size_t i, k;
+    if (pp == NULL || write_fn == NULL) {
+        return;
+    }
+    for (i = 0u; i < pp->macro_count; ++i) {
+        const wasmicc_macro *m = &pp->macros[i];
+        if (!m->defined || m->name == NULL) continue;
+        write_fn(user_data, 0, "#define ", 8u);
+        write_fn(user_data, 0, m->name, strlen(m->name));
+        if (m->is_func) {
+            write_fn(user_data, 0, "(", 1u);
+            for (k = 0u; k < m->param_count; ++k) {
+                if (k > 0u) write_fn(user_data, 0, ",", 1u);
+                write_fn(user_data, 0, m->params[k], strlen(m->params[k]));
+            }
+            if (m->is_variadic) {
+                write_fn(user_data, 0, m->param_count > 0u ? ",..." : "...", m->param_count > 0u ? 4u : 3u);
+            }
+            write_fn(user_data, 0, ")", 1u);
+        }
+        for (k = 0u; k < m->body_count; ++k) {
+            const wasmicc_tok *t = &m->body[k];
+            if (k == 0u || (t->flags & WASMICC_TOK_SPACE)) write_fn(user_data, 0, " ", 1u);
+            if (t->text != NULL && t->text_len > 0u) write_fn(user_data, 0, t->text, t->text_len);
+        }
+        write_fn(user_data, 0, "\n", 1u);
+    }
+}
+
+void wasmicc_pp_set_prelude(wasmicc_pp *pp, const char *text)
+{
+    if (pp == NULL || text == NULL || text[0] == '\0') {
+        return;
+    }
+    pp->prelude_file = wasmicc_source_add_buffer(pp->src, "<command line>", text, strlen(text));
 }

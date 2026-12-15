@@ -31,7 +31,21 @@ static int wasmicc_cpp_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_
     opts.debug_info = req->debug_info;
     opts.extra_header_lookup = wasmicc_cpp_header_lookup;
     wasmicc_pp_init(&pp, req->arena, req->src, req->diags, &opts);
-    wasmicc_pp_define(&pp, "__cplusplus", "202002L");
+    {
+        /* __cplusplus follows -std=c++NN / gnu++NN; the default is C++20. */
+        const char *cxx = "202002L";
+        const char *sn = req->std_name;
+        if (sn != NULL) {
+            const char *v = strstr(sn, "++");
+            v = v != NULL ? v + 2 : "";
+            if (strcmp(v, "98") == 0 || strcmp(v, "03") == 0) cxx = "199711L";
+            else if (strcmp(v, "11") == 0 || strcmp(v, "0x") == 0) cxx = "201103L";
+            else if (strcmp(v, "14") == 0 || strcmp(v, "1y") == 0) cxx = "201402L";
+            else if (strcmp(v, "17") == 0 || strcmp(v, "1z") == 0) cxx = "201703L";
+            else if (strcmp(v, "23") == 0 || strcmp(v, "2b") == 0) cxx = "202302L";
+        }
+        wasmicc_pp_define(&pp, "__cplusplus", cxx);
+    }
     if (req->simd128) {
         wasmicc_pp_define(&pp, "__wasm_simd128__", "1");
     }
@@ -42,13 +56,15 @@ static int wasmicc_cpp_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_
     for (i = 0u; i < req->undefine_count; ++i) {
         wasmicc_pp_undef(&pp, req->undefines[i]);
     }
+    wasmicc_pp_set_prelude(&pp, req->prelude);
 
     if (!wasmicc_pp_process_file(&pp, req->main_file, &toks, &tok_count)) {
         return 0;
     }
 
     if (req->preprocess_only) {
-        wasmicc_pp_dump(toks, tok_count, req->write_fn, req->write_user_data);
+        if (req->dump_macros) wasmicc_pp_dump_macros(&pp, req->write_fn, req->write_user_data);
+        else wasmicc_pp_dump(toks, tok_count, req->write_fn, req->write_user_data);
         return 1;
     }
 

@@ -49,6 +49,9 @@ typedef struct wasmicc_pp {
     uint32_t include_depth;
     uint32_t macro_depth;
     int32_t line_bias;
+    wasmicc_file_id prelude_file; /* command-line -D/-U/-include buffer, processed before the main file */
+    const char *file_override;       /* #line N "name" */
+    wasmicc_file_id file_override_fid;
 
     wasmicc_if_frame if_stack[WASMICC_PP_MAX_IF_DEPTH];
     size_t if_depth;
@@ -78,5 +81,11 @@ void wasmicc_pp_dump(
     wasmicc_write_fn write_fn,
     void *user_data
 );
+
+/** Print every defined macro as a #define line (-dM -E). */
+void wasmicc_pp_dump_macros(const wasmicc_pp *pp, wasmicc_write_fn write_fn, void *user_data);
+
+/** Apply command-line text (#define/#undef/#include lines) before the main file; NULL is a no-op. */
+void wasmicc_pp_set_prelude(wasmicc_pp *pp, const char *text);
 
 #endif /* WASMICC_PP_H */

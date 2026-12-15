@@ -77,13 +77,16 @@ static const char wasmicc_hdr_stddef[] =
     "typedef unsigned long size_t;\n"
     "typedef long ptrdiff_t;\n"
     "typedef int wchar_t;\n"
-    "typedef struct { long long __ll; double __d; } max_align_t;\n"
+    "typedef struct { _Alignas(16) long long __ll; double __d; } max_align_t;\n"
     "#ifdef __cplusplus\n"
     "#define NULL 0L\n"
     "#else\n"
     "#define NULL ((void *)0)\n"
     "#endif\n"
     "#define offsetof(type, member) __builtin_offsetof(type, member)\n"
+    "#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L\n"
+    "typedef typeof(nullptr) nullptr_t;\n"
+    "#endif\n"
     "#endif\n";
 
 static const char wasmicc_hdr_stdbool[] =

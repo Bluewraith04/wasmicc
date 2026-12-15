@@ -1,5 +1,5 @@
 import { wasmiccCreateCompiler } from "../embed/wasmicc_embed.mjs";
-import { wasmiccCreateHost } from "../host_abi/wasmicc_host.mjs";
+import { wasmiccCreateHost, runMain } from "../host_abi/wasmicc_host.mjs";
 import { wasmicc_vfs } from "./vfs.mjs";
 import { inspectWasmMemory, renderMemoryVisualizerSvg } from "./memvis.mjs";
 import { wasmicc_hotreload_session } from "./hotreload.mjs";
@@ -117,7 +117,7 @@ async function bootLab() {
             const mod = await WebAssembly.compile(res.wasm);
             const instance = await WebAssembly.instantiate(mod, host.importObject);
             if (instance.exports.memory) host.bindMemory(instance.exports.memory);
-            const rc = instance.exports.main ? instance.exports.main() : 0;
+            const rc = instance.exports.main ? runMain(instance) : 0;
             stdoutEl.textContent += `\n[exit ${rc}]`;
             const snap = inspectWasmMemory(instance);
             memvisEl.innerHTML = renderMemoryVisualizerSvg(snap);

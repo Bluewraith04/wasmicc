@@ -161,6 +161,7 @@ int run_all(void) {
     const fns = [];
     for (const grp of ["wasmicc_gfx", "wasmicc_input", "wasmicc_audio", "wasmicc_sys", "env"]) {
         for (const [name, fn] of Object.entries(fuzzHost.importObject[grp])) {
+            if (grp === "env" && name === "wasmicc_exit") continue; // throws by design to end the program
             fns.push({ name: `${grp}.${name}`, fn });
         }
     }

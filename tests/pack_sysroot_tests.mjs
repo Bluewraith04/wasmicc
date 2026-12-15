@@ -26,7 +26,12 @@ export async function runPackSysrootTests({ OUT_DIR, FEATURES, fail }) {
     const manifest = JSON.parse(fs.readFileSync(path.join(info.packsDir, "manifest.json"), "utf8"));
     const libcPack = JSON.parse(fs.readFileSync(path.join(info.packsDir, "libc.pack.json"), "utf8"));
     const envPack = JSON.parse(fs.readFileSync(path.join(info.packsDir, "env.pack.json"), "utf8"));
-    const extraPack = JSON.parse(fs.readFileSync(path.join(info.packsDir, "test_extra.pack.json"), "utf8"));
+    const powerPack = JSON.parse(fs.readFileSync(path.join(info.packsDir, "power.pack.json"), "utf8"));
+    const packNames = Object.keys(manifest.packs).sort().join(",");
+    if (packNames !== "env,libc,power,stl-rt") {
+        fail(`pack layout: expected env,libc,power,stl-rt, got ${packNames}`);
+    }
+    console.log(`[pack] power=${(info.powerGz / 1024).toFixed(2)} KB gz (<= 48 KB)`);
 
     // 1. LIB-GEN-07 & LIB-DIST-09: verifyPack rejects tampered SHA-256 and version mismatch
     await verifyPack(libcPack, manifest.packs.libc);
@@ -60,8 +65,8 @@ export async function runPackSysrootTests({ OUT_DIR, FEATURES, fail }) {
     let fetchCalls = 0;
     const offlineFetch = async (url) => {
         fetchCalls++;
-        if (url.endsWith("test_extra.pack.json")) {
-            return { json: async () => extraPack };
+        if (url.endsWith("power.pack.json")) {
+            return { json: async () => powerPack };
         }
         throw new Error(`unexpected fetch in offline mode: ${url}`);
     };
@@ -100,35 +105,44 @@ int run(void) {
         fail(`LIB-V-07 expected 0 network fetches for cached base compile, got ${fetchCalls}`);
     }
 
-    // Load on-demand test_extra pack
-    await compiler.loadPack("test_extra");
-    if (fetchCalls !== 1 || !compiler.hasPack("test_extra")) {
-        fail("LIB-DIST-07 failed to fetch & mount on-demand test_extra pack");
+    // LIB-DIST-07: including a power pack header loads the pack once, on first use
+    const simdSrc = `#include <wasmicc.h>
+#include <wasm_simd.h>
+WASMICC_EXPORT("run")
+int run(void) {
+    v128_t a = wasm_i32x4_make(1, 2, 3, 4);
+    v128_t b = wasm_i32x4_splat(10);
+    v128_t c = wasm_i32x4_add(a, b);
+    return wasm_i32x4_extract_lane(c, 0) + wasm_i32x4_extract_lane(c, 3);
+}
+`;
+    const rSimd = await compiler.compile({
+        files: { "simd.c": simdSrc },
+        args: ["simd.c", "-msimd128", "-o", "simd.wasm"],
+    });
+    if (fetchCalls !== 1 || !compiler.hasPack("power")) {
+        fail(`LIB-DIST-07 expected one fetch of the power pack on first include, got fetches=${fetchCalls}`);
+    }
+    if (!rSimd.ok) {
+        fail(`LIB-DIST-07 power pack SIMD compile failed:\n${rSimd.stderr}`);
+    } else {
+        const { instance } = await WebAssembly.instantiate(rSimd.wasm, {});
+        if (instance.exports.run() !== 25) {
+            fail(`LIB-DIST-07 power pack SIMD expected 25, got ${instance.exports.run()}`);
+        }
+    }
+    await compiler.compile({ files: { "simd.c": simdSrc }, args: ["simd.c", "-msimd128", "-o", "simd.wasm"] });
+    if (fetchCalls !== 1) {
+        fail(`LIB-DIST-07 power pack fetched again (fetches=${fetchCalls})`);
     }
 
-    // LIB-LAY-06: unused pack adds 0 bytes / byte-identical output
+    // LIB-LAY-06: a loaded but unused pack adds 0 bytes / byte-identical output
     const rAfter = await compiler.compile({
         files: { "app.c": baseSrc },
         args: ["app.c", "-lc", "-o", "app.wasm"],
     });
     if (!rAfter.ok || Buffer.compare(Buffer.from(rBefore.wasm), Buffer.from(rAfter.wasm)) !== 0) {
-        fail(`LIB-LAY-06: loading unused test_extra pack changed output (${rBefore.wasm.length} vs ${rAfter.wasm.length})`);
-    }
-
-    // Compile & run program using on-demand pack
-    const rExtra = await compiler.compile({
-        files: {
-            "use_extra.c": `#include <wasmicc.h>\n#include <test_extra.h>\nWASMICC_EXPORT("run") int run(void) { return wasmicc_extra_magic(4); }\n`,
-        },
-        args: ["use_extra.c", "-lc", "-ltest_extra", "-o", "extra.wasm"],
-    });
-    if (!rExtra.ok) {
-        fail(`LIB-DIST-07 use_extra compile failed:\n${rExtra.stderr}`);
-    } else {
-        const { instance } = await WebAssembly.instantiate(rExtra.wasm, {});
-        if (instance.exports.run() !== 59) {
-            fail(`LIB-DIST-07 use_extra expected 59, got ${instance.exports.run()}`);
-        }
+        fail(`LIB-LAY-06: loading unused power pack changed output (${rBefore.wasm.length} vs ${rAfter.wasm.length})`);
     }
 
     // 3. FR-EMB-08 & LIB-DIST-14: standalone HTML export

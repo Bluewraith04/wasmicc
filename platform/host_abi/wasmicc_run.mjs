@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { wasmiccCreateHost, validateModuleImports } from "./wasmicc_host.mjs";
+import { wasmiccCreateHost, validateModuleImports, runMain } from "./wasmicc_host.mjs";
 
 function parseArgs(argv) {
     let kvPath = ".wasmicc_kv.json";
@@ -80,6 +80,9 @@ async function main() {
         host.bindMemory(instance.exports.memory);
     }
 
+    if (entry === "main" && typeof instance.exports.main === "function") {
+        process.exit(runMain(instance));
+    }
     const fn = instance.exports[entry] || instance.exports._start;
     if (typeof fn !== "function") {
         console.error(`wasmicc_run: error: missing entry function '${entry}'`);

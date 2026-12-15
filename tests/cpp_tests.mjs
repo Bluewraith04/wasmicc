@@ -3,6 +3,14 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { CPP_CORPUS, CPP_NONGOAL_CORPUS } from "./cpp_corpus.mjs";
 
+/** Minimal libc host imports for modules that link libc. */
+const STUB_IMPORTS = {
+    env: {
+        wasmicc_write_fd: (_fd, _ptr, len) => len,
+        wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
+    },
+};
+
 export async function runCppTests({ WASMICC, WASMICCPP, OUT_DIR, FEATURES, fail }) {
     const outDir = path.join(OUT_DIR, "cpp_tests");
     fs.mkdirSync(outDir, { recursive: true });
@@ -77,7 +85,7 @@ extern "C" int run() {
             fail(`cpp ${tc.name} validate failed:\n${vw.stderr}`);
             continue;
         }
-        const { instance: iw } = await WebAssembly.instantiate(fs.readFileSync(wPath), {});
+        const { instance: iw } = await WebAssembly.instantiate(fs.readFileSync(wPath), STUB_IMPORTS);
         const gotW = iw.exports[tc.entry]();
         if (gotW !== tc.expected) {
             fail(`cpp ${tc.name} expected ${tc.expected}, got ${gotW}`);
@@ -105,7 +113,7 @@ extern "C" int run() {
             fail(`cpp ${tc.name} zig c++ failed:\n${rz.stderr}`);
             continue;
         }
-        const { instance: iz } = await WebAssembly.instantiate(fs.readFileSync(zPath), {});
+        const { instance: iz } = await WebAssembly.instantiate(fs.readFileSync(zPath), STUB_IMPORTS);
         const gotZ = iz.exports[tc.entry]();
         if (gotW !== gotZ) {
             fail(`cpp ${tc.name} parity mismatch: wasmicc++=${gotW} zig++=${gotZ}`);
@@ -141,7 +149,7 @@ extern "C" int run() {
         if (rOob.status !== 0) {
             fail(`cpp -g OOB compile failed:\n${rOob.stderr}`);
         } else {
-            const { instance: iOob } = await WebAssembly.instantiate(fs.readFileSync(oobWasm), {});
+            const { instance: iOob } = await WebAssembly.instantiate(fs.readFileSync(oobWasm), STUB_IMPORTS);
             let trapped = false;
             try { iOob.exports.run(); } catch { trapped = true; }
             if (!trapped) fail("cpp -g OOB vector::operator[] should trap");

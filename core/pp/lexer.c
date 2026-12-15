@@ -4,7 +4,7 @@
 
 static int wasmicc_is_alpha(unsigned char c)
 {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80u; /* UTF-8 identifier bytes */
 }
 
 static int wasmicc_is_digit(unsigned char c)

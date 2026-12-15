@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct wasmicc_cli_buf {
     char *data;
@@ -91,10 +92,55 @@ static int wasmicc_cli_write_file(void *user_data, const char *path, const uint8
     return written == len ? 0 : -1;
 }
 
+static int wasmicc_cli_file_exists(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    fclose(f);
+    return 1;
+}
+
+/** Default sysroot: $WASMICC_SYSROOT, else sysroot/ or dist/sysroot/ in the executable's directory or a parent. */
+static const char *wasmicc_cli_find_sysroot(const char *argv0, char *buf, size_t cap)
+{
+    const char *env = getenv("WASMICC_SYSROOT");
+    static const char *const subdirs[] = { "sysroot", "dist/sysroot" };
+    size_t dlen;
+    int up, k;
+    if (env != NULL && env[0] != '\0') return env;
+    if (argv0 == NULL) return NULL;
+    dlen = strlen(argv0);
+    if (dlen + 64u >= cap) return NULL;
+    memcpy(buf, argv0, dlen + 1u);
+    for (up = 0; up < 6; ++up) {
+        char *s1 = strrchr(buf, '/');
+        char *s2 = strrchr(buf, '\\');
+        char *sep = s1 > s2 ? s1 : s2;
+        if (sep == NULL) return NULL;
+        *sep = '\0';
+        dlen = strlen(buf);
+        for (k = 0; k < 2; ++k) {
+            size_t sl = strlen(subdirs[k]);
+            buf[dlen] = '/';
+            memcpy(buf + dlen + 1u, subdirs[k], sl);
+            memcpy(buf + dlen + 1u + sl, "/include/stdio.h", 17u);
+            if (wasmicc_cli_file_exists(buf)) {
+                buf[dlen + 1u + sl] = '\0';
+                return buf;
+            }
+            buf[dlen] = '\0';
+        }
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     wasmicc_cli_ctx ctx;
     wasmicc_host host;
+    static char sysroot_buf[4096];
+    const char **args = NULL;
+    int has_sysroot = 0, k;
 #if WASMICC_WITH_CPP
     const wasmicc_frontend *frontends[2];
 #else
@@ -114,13 +160,29 @@ int main(int argc, char **argv)
     frontends[1] = wasmicc_cpp_frontend();
 #endif
 
+    for (k = 1; k < argc; ++k) {
+        if (strncmp(argv[k], "--sysroot", 9) == 0) has_sysroot = 1;
+    }
+    if (!has_sysroot) {
+        const char *sr = wasmicc_cli_find_sysroot(argv[0], sysroot_buf, sizeof(sysroot_buf));
+        if (sr != NULL) {
+            args = (const char **)malloc(sizeof(const char *) * (size_t)(argc + 2));
+            if (args != NULL) {
+                for (k = 0; k < argc; ++k) args[k] = argv[k];
+                args[argc] = "--sysroot";
+                args[argc + 1] = sr;
+            }
+        }
+    }
+
     rc = wasmicc_driver_run(
         &host,
         frontends,
         sizeof(frontends) / sizeof(frontends[0]),
-        argc,
-        (const char *const *)argv
+        args != NULL ? argc + 2 : argc,
+        args != NULL ? args : (const char *const *)argv
     );
+    free((void *)args);
 
     while (ctx.bufs != NULL) {
         wasmicc_cli_buf *next = ctx.bufs->next;

@@ -409,6 +409,20 @@ static void emit_func_body(
         case WASMICC_OP_F64_SUB: buf_u8(&code, 0xa1u); break;
         case WASMICC_OP_F64_MUL: buf_u8(&code, 0xa2u); break;
         case WASMICC_OP_F64_DIV: buf_u8(&code, 0xa3u); break;
+        case WASMICC_OP_F32_ABS:      buf_u8(&code, 0x8bu); break;
+        case WASMICC_OP_F32_CEIL:     buf_u8(&code, 0x8du); break;
+        case WASMICC_OP_F32_FLOOR:    buf_u8(&code, 0x8eu); break;
+        case WASMICC_OP_F32_TRUNC:    buf_u8(&code, 0x8fu); break;
+        case WASMICC_OP_F32_NEAREST:  buf_u8(&code, 0x90u); break;
+        case WASMICC_OP_F32_SQRT:     buf_u8(&code, 0x91u); break;
+        case WASMICC_OP_F32_COPYSIGN: buf_u8(&code, 0x98u); break;
+        case WASMICC_OP_F64_ABS:      buf_u8(&code, 0x99u); break;
+        case WASMICC_OP_F64_CEIL:     buf_u8(&code, 0x9bu); break;
+        case WASMICC_OP_F64_FLOOR:    buf_u8(&code, 0x9cu); break;
+        case WASMICC_OP_F64_TRUNC:    buf_u8(&code, 0x9du); break;
+        case WASMICC_OP_F64_NEAREST:  buf_u8(&code, 0x9eu); break;
+        case WASMICC_OP_F64_SQRT:     buf_u8(&code, 0x9fu); break;
+        case WASMICC_OP_F64_COPYSIGN: buf_u8(&code, 0xa6u); break;
 
         case WASMICC_OP_F32_CONVERT_I32_S: buf_u8(&code, 0xb2u); break;
         case WASMICC_OP_F32_CONVERT_I32_U: buf_u8(&code, 0xb3u); break;

@@ -39,13 +39,15 @@ static int wasmicc_c_compile_to_ir(const wasmicc_compile_req *req, wasmicc_ir_mo
     for (i = 0u; i < req->undefine_count; ++i) {
         wasmicc_pp_undef(&pp, req->undefines[i]);
     }
+    wasmicc_pp_set_prelude(&pp, req->prelude);
 
     if (!wasmicc_pp_process_file(&pp, req->main_file, &toks, &tok_count)) {
         return 0;
     }
 
     if (req->preprocess_only) {
-        wasmicc_pp_dump(toks, tok_count, req->write_fn, req->write_user_data);
+        if (req->dump_macros) wasmicc_pp_dump_macros(&pp, req->write_fn, req->write_user_data);
+        else wasmicc_pp_dump(toks, tok_count, req->write_fn, req->write_user_data);
         return 1;
     }
 

@@ -1,5 +1,6 @@
 #include "wasm_link/wasm_link.h"
 
+#include <stdint.h>
 #include <string.h>
 
 typedef struct wasmicc_sym_def {
@@ -96,6 +97,28 @@ static void record_unresolved(
     ent->refs[ent->ref_count++] = filename;
 }
 
+/** True when atexit or the stdio module (the one defining fflush) is reachable: libc's exit hook has work. */
+static int wasmicc_link_needs_finish(const wasmicc_link_input *inputs, size_t input_count, uint8_t **func_reach)
+{
+    size_t m, i;
+    for (m = 0u; m < input_count; ++m) {
+        const wasmicc_ir_module *mod = inputs[m].mod;
+        int is_stdio = 0, any_reach = 0;
+        if (mod == NULL || !inputs[m].is_library) continue;
+        for (i = 0u; i < mod->func_count; ++i) {
+            const wasmicc_ir_func *fn = mod->funcs[i];
+            if (fn->is_extern || fn->name == NULL) continue;
+            if (strcmp(fn->name, "fflush") == 0) is_stdio = 1;
+            if (func_reach[m][i]) {
+                if (strcmp(fn->name, "atexit") == 0) return 1;
+                any_reach = 1;
+            }
+        }
+        if (is_stdio && any_reach) return 1;
+    }
+    return 0;
+}
+
 int wasmicc_link(
     wasmicc_arena *arena,
     const wasmicc_link_input *inputs,
@@ -109,6 +132,9 @@ int wasmicc_link(
     size_t def_count = 0u;
     size_t def_cap = 0u;
     int has_error = 0;
+    int has_main = 0;
+    int finish_pending = 0;
+    size_t finish_m = 0u, finish_i = 0u;
 
     uint8_t **func_reach = NULL;
     uint8_t **data_reach = NULL;
@@ -145,6 +171,17 @@ int wasmicc_link(
             const wasmicc_sym_def *prev;
             if (fn->is_extern || fn->is_static || fn->name == NULL) continue;
             prev = find_sym_def(defs, def_count, fn->name, 1);
+            if (prev != NULL && inputs[m].is_library) continue; /* user (or earlier library) definition wins */
+            if (prev != NULL && fn->is_import) {
+                /* The same host import declared in two files is not a conflict. */
+                const wasmicc_ir_func *pfn = inputs[prev->mod_idx].mod->funcs[prev->item_idx];
+                if (pfn->is_import && pfn->import_module != NULL && fn->import_module != NULL &&
+                    pfn->import_name != NULL && fn->import_name != NULL &&
+                    strcmp(pfn->import_module, fn->import_module) == 0 &&
+                    strcmp(pfn->import_name, fn->import_name) == 0) {
+                    continue;
+                }
+            }
             if (prev != NULL) {
                 const char *pf = inputs[prev->mod_idx].filename != NULL
                     ? inputs[prev->mod_idx].filename : "<input>";
@@ -179,6 +216,7 @@ int wasmicc_link(
             const wasmicc_sym_def *prev;
             if (obj->is_extern || obj->is_static || obj->name == NULL) continue;
             prev = find_sym_def(defs, def_count, obj->name, 0);
+            if (prev != NULL && inputs[m].is_library) continue;
             if (prev != NULL) {
                 const char *pf = inputs[prev->mod_idx].filename != NULL
                     ? inputs[prev->mod_idx].filename : "<input>";
@@ -222,6 +260,18 @@ int wasmicc_link(
     q_cap = 64u;
     queue = (wasmicc_func_ref_pair *)wasmicc_arena_alloc(arena, q_cap * sizeof(wasmicc_func_ref_pair));
 
+    for (m = 0u; m < input_count && !has_main; ++m) {
+        const wasmicc_ir_module *mod = inputs[m].mod;
+        if (mod == NULL) continue;
+        for (i = 0u; i < mod->func_count; ++i) {
+            const wasmicc_ir_func *fn = mod->funcs[i];
+            if (!fn->is_extern && !fn->is_import && fn->export_name != NULL && strcmp(fn->export_name, "main") == 0) {
+                has_main = 1;
+                break;
+            }
+        }
+    }
+
     for (m = 0u; m < input_count; ++m) {
         const wasmicc_ir_module *mod = inputs[m].mod;
         size_t fc = (mod != NULL && mod->func_count > 0u) ? mod->func_count : 1u;
@@ -237,6 +287,11 @@ int wasmicc_link(
         for (i = 0u; i < mod->func_count; ++i) {
             const wasmicc_ir_func *fn = mod->funcs[i];
             if (!fn->is_extern && !fn->is_import && fn->export_name != NULL) {
+                /* libc's exit hook is rooted later, only if the program uses stdio or atexit. */
+                if (strcmp(fn->export_name, "__wasmicc_finish") == 0) {
+                    if (has_main) { finish_m = m; finish_i = i; finish_pending = 1; }
+                    continue;
+                }
                 func_reach[m][i] = 1u;
                 if (q_tail == q_cap) {
                     size_t nc = q_cap * 2u;
@@ -400,6 +455,16 @@ int wasmicc_link(
             }
 
             if (!progress && q_head == q_tail) {
+                if (finish_pending && wasmicc_link_needs_finish(inputs, input_count, func_reach)) {
+                    finish_pending = 0;
+                    func_reach[finish_m][finish_i] = 1u;
+                    q_head = 0u;
+                    q_tail = 0u;
+                    queue[q_tail].mod_idx = finish_m;
+                    queue[q_tail].func_idx = (uint32_t)finish_i;
+                    q_tail++;
+                    continue;
+                }
                 break;
             }
         }
@@ -447,9 +512,7 @@ int wasmicc_link(
             }
         }
         for (i = 0u; i < mod->indirect_sig_count; ++i) {
-            const wasmicc_ir_sig *sig = &mod->indirect_sigs[i];
-            sig_remap[m][i] = wasmicc_ir_add_indirect_sig(
-                out_mod, sig->params, sig->param_count, sig->ret_type);
+            sig_remap[m][i] = UINT32_MAX; /* added on first use by a kept function (step 5) */
         }
         for (i = 0u; i < mod->func_count; ++i) {
             const wasmicc_ir_func *fn = mod->funcs[i];
@@ -552,7 +615,13 @@ int wasmicc_link(
                             op->imm.u32 = data_remap[m][did];
                         }
                     } else if (op->kind == WASMICC_OP_CALL_INDIRECT) {
-                        op->imm.u32 = sig_remap[m][op->imm.u32];
+                        uint32_t sid = op->imm.u32;
+                        if (sig_remap[m][sid] == UINT32_MAX) {
+                            const wasmicc_ir_sig *sig = &mod->indirect_sigs[sid];
+                            sig_remap[m][sid] = wasmicc_ir_add_indirect_sig(
+                                out_mod, sig->params, sig->param_count, sig->ret_type);
+                        }
+                        op->imm.u32 = sig_remap[m][sid];
                     }
                 }
             }

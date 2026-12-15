@@ -112,21 +112,6 @@ export function buildPacks() {
         throw new Error(`env pack gz=${envPack.gzBytes.length} B > 8 KB`);
     }
 
-    // On-demand test pack (LIB-DIST-07)
-    const extraC = path.join(tmpLibc, "test_extra.c");
-    const extraO = path.join(tmpLibc, "libtest_extra.o");
-    fs.writeFileSync(extraC, "int wasmicc_extra_magic(int x) { return (x * 13) + 7; }\n", "utf8");
-    const rEx = spawnSync(WASMICC, ["-c", extraC, "-o", extraO], { encoding: "utf8" });
-    if (rEx.status !== 0) {
-        throw new Error(`build_packs test_extra failed:\n${rEx.stderr}`);
-    }
-    const extraPack = makePack("test_extra", "on-demand", {
-        "/wasmicc/include/test_extra.h": "#ifndef TEST_EXTRA_H\n#define TEST_EXTRA_H\nint wasmicc_extra_magic(int x);\n#endif\n",
-        "/wasmicc/lib/libtest_extra.o": fs.readFileSync(extraO),
-        "/wasmicc/lib/index": "test_extra: libtest_extra.o\n",
-    });
-    fs.writeFileSync(path.join(PACKS_DIR, "test_extra.pack.json"), extraPack.jsonBytes);
-
     // stl-rt Base pack (wasmicc++ only, LIB-CPP-09 <= 8 KB gz)
     const stlRtC = path.join(ROOT, "runtime", "stl_rt", "stl_rt.c");
     const stlRtO = path.join(tmpLibc, "libstl_rt.o");
@@ -143,67 +128,35 @@ export function buildPacks() {
         throw new Error(`stl-rt pack gz=${stlRtPack.gzBytes.length} B > 8 KB`);
     }
 
-    // stl headers pack (wasmicc++ only, LIB-NFR-SIZE-05 <= 80 KB gz)
-    const cppHdrDir = path.join(ROOT, "subprojects", "cpp", "headers");
-    const stlFiles = {};
-    for (const hname of fs.readdirSync(cppHdrDir).sort()) {
-        stlFiles[`/wasmicc/include/c++/${hname}`] = fs.readFileSync(path.join(cppHdrDir, hname), "utf8");
-    }
-    const stlPack = makePack("stl", "on-demand", stlFiles);
-    fs.writeFileSync(path.join(PACKS_DIR, "stl.pack.json"), stlPack.jsonBytes);
-    if (stlPack.gzBytes.length > 80 * 1024) {
-        throw new Error(`stl pack gz=${stlPack.gzBytes.length} B > 80 KB`);
-    }
+    // The C++ standard library is embedded in wasmicc++.wasm (subprojects/cpp/headers), so it has no pack.
 
-    // simd pack (on-demand, LIB-SIMD-01, LIB-NFR-SIZE-06 <= 16 KB gz)
+    // power pack (on-demand): SIMD, wasm_gpu.h and webgpu.h in one download (<= 48 KB gz)
     const simdDir = path.join(ROOT, "runtime", "simd");
-    const simdPack = makePack("simd", "on-demand", {
-        "/wasmicc/include/wasm_simd.h": fs.readFileSync(path.join(simdDir, "wasm_simd.h"), "utf8"),
-        "/wasmicc/include/wasm_simd128.h": fs.readFileSync(path.join(simdDir, "wasm_simd128.h"), "utf8"),
-    });
-    fs.writeFileSync(path.join(PACKS_DIR, "simd.pack.json"), simdPack.jsonBytes);
-    if (simdPack.gzBytes.length > 16 * 1024) {
-        throw new Error(`simd pack gz=${simdPack.gzBytes.length} B > 16 KB`);
-    }
-
-    // gpu pack (on-demand, LIB-GPU-01, LIB-NFR-SIZE-06 <= 48 KB gz)
     const gpuDir = path.join(ROOT, "runtime", "gpu");
-    const gpuPack = makePack("gpu", "on-demand", {
-        "/wasmicc/include/wasm_gpu.h": fs.readFileSync(path.join(gpuDir, "wasm_gpu.h"), "utf8"),
-    });
-    fs.writeFileSync(path.join(PACKS_DIR, "gpu.pack.json"), gpuPack.jsonBytes);
-    if (gpuPack.gzBytes.length > 48 * 1024) {
-        throw new Error(`gpu pack gz=${gpuPack.gzBytes.length} B > 48 KB`);
-    }
-
-    // webgpu pack (on-demand, LIB-WGPU-01, LIB-NFR-SIZE-06 <= 64 KB gz)
     const webgpuDir = path.join(ROOT, "runtime", "webgpu");
-    const webgpuO = path.join(PACKS_DIR, "libwebgpu.o");
+    const webgpuO = path.join(tmpLibc, "libwebgpu.o");
     const rWebgpu = spawnSync(WASMICC, ["-c", "-I", webgpuDir, "-I", libcInc, "-o", webgpuO, path.join(webgpuDir, "webgpu.c")], { encoding: "utf8" });
     if (rWebgpu.status !== 0) {
         throw new Error(`build_packs webgpu failed:\n${rWebgpu.stderr}`);
     }
-    const webgpuPack = makePack("webgpu", "on-demand", {
+    const powerPack = makePack("power", "on-demand", {
+        "/wasmicc/include/wasm_simd.h": fs.readFileSync(path.join(simdDir, "wasm_simd.h"), "utf8"),
+        "/wasmicc/include/wasm_simd128.h": fs.readFileSync(path.join(simdDir, "wasm_simd128.h"), "utf8"),
+        "/wasmicc/include/wasm_gpu.h": fs.readFileSync(path.join(gpuDir, "wasm_gpu.h"), "utf8"),
         "/wasmicc/include/webgpu.h": fs.readFileSync(path.join(webgpuDir, "webgpu.h"), "utf8"),
         "/wasmicc/lib/libwebgpu.o": fs.readFileSync(webgpuO),
         "/wasmicc/lib/index": "webgpu: libwebgpu.o\n",
     });
-    fs.writeFileSync(path.join(PACKS_DIR, "webgpu.pack.json"), webgpuPack.jsonBytes);
-    if (webgpuPack.gzBytes.length > 64 * 1024) {
-        throw new Error(`webgpu pack gz=${webgpuPack.gzBytes.length} B > 64 KB`);
+    fs.writeFileSync(path.join(PACKS_DIR, "power.pack.json"), powerPack.jsonBytes);
+    if (powerPack.gzBytes.length > 48 * 1024) {
+        throw new Error(`power pack gz=${powerPack.gzBytes.length} B > 48 KB`);
     }
-
-    // stl-ext headers pack (wasmicc++ only, LIB-NFR-SIZE-06 <= 160 KB gz)
-    const cppExtraHdrDir = path.join(ROOT, "subprojects", "cpp", "headers-extra");
-    const stlExtFiles = {};
-    for (const hname of fs.readdirSync(cppExtraHdrDir).sort()) {
-        stlExtFiles[`/wasmicc/include/c++/${hname}`] = fs.readFileSync(path.join(cppExtraHdrDir, hname), "utf8");
+    for (const stale of ["stl", "stl-ext", "simd", "gpu", "webgpu", "test_extra"]) {
+        const p = path.join(PACKS_DIR, `${stale}.pack.json`);
+        if (fs.existsSync(p)) fs.unlinkSync(p);
     }
-    const stlExtPack = makePack("stl-ext", "on-demand", stlExtFiles);
-    fs.writeFileSync(path.join(PACKS_DIR, "stl-ext.pack.json"), stlExtPack.jsonBytes);
-    if (stlExtPack.gzBytes.length > 160 * 1024) {
-        throw new Error(`stl-ext pack gz=${stlExtPack.gzBytes.length} B > 160 KB`);
-    }
+    const staleObj = path.join(PACKS_DIR, "libwebgpu.o");
+    if (fs.existsSync(staleObj)) fs.unlinkSync(staleObj);
 
     // Manifest
     const manifest = {
@@ -231,16 +184,6 @@ export function buildPacks() {
                 rawBytes: envPack.jsonBytes.length,
                 gzBytes: envPack.gzBytes.length,
             },
-            test_extra: {
-                name: "test_extra",
-                url: "packs/test_extra.pack.json",
-                tier: "on-demand",
-                abiVersion: WASMICC_ABI_VERSION,
-                compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: extraPack.sha256,
-                rawBytes: extraPack.jsonBytes.length,
-                gzBytes: extraPack.gzBytes.length,
-            },
             "stl-rt": {
                 name: "stl-rt",
                 url: "packs/stl-rt.pack.json",
@@ -252,56 +195,16 @@ export function buildPacks() {
                 rawBytes: stlRtPack.jsonBytes.length,
                 gzBytes: stlRtPack.gzBytes.length,
             },
-            stl: {
-                name: "stl",
-                url: "packs/stl.pack.json",
+            power: {
+                name: "power",
+                url: "packs/power.pack.json",
                 tier: "on-demand",
+                headers: ["wasm_simd.h", "wasm_simd128.h", "wasm_gpu.h", "webgpu.h"],
                 abiVersion: WASMICC_ABI_VERSION,
                 compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: stlPack.sha256,
-                rawBytes: stlPack.jsonBytes.length,
-                gzBytes: stlPack.gzBytes.length,
-            },
-            simd: {
-                name: "simd",
-                url: "packs/simd.pack.json",
-                tier: "on-demand",
-                abiVersion: WASMICC_ABI_VERSION,
-                compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: simdPack.sha256,
-                rawBytes: simdPack.jsonBytes.length,
-                gzBytes: simdPack.gzBytes.length,
-            },
-            gpu: {
-                name: "gpu",
-                url: "packs/gpu.pack.json",
-                tier: "on-demand",
-                abiVersion: WASMICC_ABI_VERSION,
-                compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: gpuPack.sha256,
-                rawBytes: gpuPack.jsonBytes.length,
-                gzBytes: gpuPack.gzBytes.length,
-            },
-            webgpu: {
-                name: "webgpu",
-                url: "packs/webgpu.pack.json",
-                tier: "on-demand",
-                abiVersion: WASMICC_ABI_VERSION,
-                compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: webgpuPack.sha256,
-                rawBytes: webgpuPack.jsonBytes.length,
-                gzBytes: webgpuPack.gzBytes.length,
-            },
-            "stl-ext": {
-                name: "stl-ext",
-                url: "packs/stl-ext.pack.json",
-                tier: "on-demand",
-                cppOnly: true,
-                abiVersion: WASMICC_ABI_VERSION,
-                compilerVersion: WASMICC_COMPILER_VERSION,
-                sha256: stlExtPack.sha256,
-                rawBytes: stlExtPack.jsonBytes.length,
-                gzBytes: stlExtPack.gzBytes.length,
+                sha256: powerPack.sha256,
+                rawBytes: powerPack.jsonBytes.length,
+                gzBytes: powerPack.gzBytes.length,
             },
         },
     };
@@ -377,7 +280,7 @@ export function buildPacks() {
         libcGz: libcPack.gzBytes.length,
         envGz: envPack.gzBytes.length,
         stlRtGz: stlRtPack.gzBytes.length,
-        stlGz: stlPack.gzBytes.length,
+        powerGz: powerPack.gzBytes.length,
         baseExclLibcGz,
         manifest,
     };
