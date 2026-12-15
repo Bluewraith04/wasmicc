@@ -222,7 +222,7 @@ jobs:
       - name: Test harness
         run: node --no-warnings tests/harness.mjs
 
-      - name: Platform tests (Rust bindings, lab in Chromium)
+      - name: Platform tests (Rust bindings, docs site and playground in Chromium)
         run: node --no-warnings tests/platform_tests.mjs
 
       - name: Browser tests (embed in Chromium)

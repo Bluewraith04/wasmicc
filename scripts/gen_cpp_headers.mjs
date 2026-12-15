@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = process.cwd();
-const HEADERS_DIR = path.join(ROOT, "subprojects", "cpp", "headers");
-const OUT_H = path.join(ROOT, "subprojects", "cpp", "cpp_headers.h");
-const OUT_C = path.join(ROOT, "subprojects", "cpp", "cpp_headers.c");
+const HEADERS_DIR = path.join(ROOT, "lang", "cpp", "headers");
+const OUT_H = path.join(ROOT, "lang", "cpp", "cpp_headers.h");
+const OUT_C = path.join(ROOT, "lang", "cpp", "cpp_headers.c");
 
 const files = fs.readdirSync(HEADERS_DIR).sort();
 
@@ -54,4 +54,4 @@ cSrc += `const char *wasmicc_cpp_header_lookup(const char *name, size_t *out_len
 
 fs.writeFileSync(OUT_H, hSrc, "utf8");
 fs.writeFileSync(OUT_C, cSrc, "utf8");
-console.log(`Generated ${entries.length} C++ headers into subprojects/cpp/cpp_headers.[ch]`);
+console.log(`Generated ${entries.length} C++ headers into lang/cpp/cpp_headers.[ch]`);

@@ -49,10 +49,9 @@ export function buildPacks() {
     fs.mkdirSync(path.join(SYSROOT_DIR, "include"), { recursive: true });
     fs.mkdirSync(path.join(SYSROOT_DIR, "lib"), { recursive: true });
 
-    const wasmSrc = path.join(ROOT, "build", "wasmicc.wasm");
-    if (!fs.existsSync(wasmSrc)) {
-        buildWasmCompiler();
-    }
+    // Always rebuilt (about 6 s): reusing an existing build/wasmicc.wasm let the browser compiler
+    // fall behind the sources without notice.
+    const wasmSrc = buildWasmCompiler().path;
     fs.copyFileSync(wasmSrc, path.join(DIST_DIR, "wasmicc.wasm"));
 
     const coreInc = path.join(ROOT, "core", "headers");
@@ -128,7 +127,7 @@ export function buildPacks() {
         throw new Error(`stl-rt pack gz=${stlRtPack.gzBytes.length} B > 8 KB`);
     }
 
-    // The C++ standard library is embedded in wasmicc++.wasm (subprojects/cpp/headers), so it has no pack.
+    // The C++ standard library is embedded in wasmicc++.wasm (lang/cpp/headers), so it has no pack.
 
     // power pack (on-demand): SIMD, wasm_gpu.h and webgpu.h in one download (<= 48 KB gz)
     const simdDir = path.join(ROOT, "runtime", "simd");

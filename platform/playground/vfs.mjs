@@ -1,3 +1,4 @@
+// The project files: kept in the browser's private file system (OPFS) when available, else in memory.
 export class wasmicc_vfs {
     constructor(options = {}) {
         this.files = new Map();
@@ -107,15 +108,21 @@ export class wasmicc_vfs {
         return out;
     }
 
-    async importDirectoryHandle(dirHandle) {
+    /** Removes every file. */
+    async clear() {
+        for (const name of this.listFiles()) await this.deleteFile(name);
+    }
+
+    /** Copies the files of a local folder in; accept(path) picks which files. Returns the count. */
+    async importDirectoryHandle(dirHandle, accept = () => true) {
         if (!dirHandle) return 0;
         let count = 0;
         const walk = async (dh, prefix) => {
             for await (const [name, handle] of dh.entries()) {
                 const rel = prefix ? `${prefix}/${name}` : name;
                 if (handle.kind === "directory") {
-                    await walk(handle, rel);
-                } else if (handle.kind === "file") {
+                    if (!name.startsWith(".")) await walk(handle, rel);
+                } else if (handle.kind === "file" && accept(rel)) {
                     const file = await handle.getFile();
                     await this.writeFile(rel, await file.text());
                     count++;

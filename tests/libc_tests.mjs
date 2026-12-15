@@ -183,7 +183,7 @@ export async function runLibcTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
             let mem = null;
             const { instance } = await WebAssembly.instantiate(fs.readFileSync(testWasm), {
                 env: {
-                    wasmicc_write_fd: (fd, ptr, len) => {
+                    wasmicc_read_fd: () => 0, wasmicc_write_fd: (fd, ptr, len) => {
                         if (fd === 1 && mem) {
                             const bytes = new Uint8Array(mem.buffer, ptr, len);
                             stdoutChunks.push(Buffer.from(bytes).toString("utf8"));

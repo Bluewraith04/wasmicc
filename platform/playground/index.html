@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground — wasmicc</title>
+  <meta name="description" content="Write C, compile it to WebAssembly and run it, all in the browser.">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem("wasmicc-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}</script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="playground.css">
+</head>
+<body class="pg">
+  <header class="pg-top">
+    <a class="logo" href="../index.html">wasmicc<span>_</span></a>
+    <a class="pg-docs" href="../index.html">Docs</a>
+    <div class="pg-sep" aria-hidden="true"></div>
+    <input id="flags" type="text" aria-label="Compiler flags" spellcheck="false" autocomplete="off" value="-std=c17"
+           title="Compiler flags. -O levels are accepted but do nothing. Add -g for safety checks and the memory view.">
+    <div class="pg-grow"></div>
+    <button id="btn-export" type="button" class="pg-btn">Export as HTML</button>
+    <button id="btn-offline" type="button" class="pg-btn">Work offline</button>
+    <button type="button" class="pg-btn pg-icon" data-theme-toggle aria-label="Switch theme">
+      <svg class="theme-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7L13 13M13 3l-1.3 1.3M4.3 11.7L3 13"/></svg>
+      <svg class="theme-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13.5 10.2A5.8 5.8 0 0 1 5.8 2.5a5.8 5.8 0 1 0 7.7 7.7z"/></svg>
+    </button>
+    <button id="btn-run" type="button" class="pg-run" title="Compile and run (Ctrl+Enter)">
+      <svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1 1l8 5-8 5z" fill="currentColor"/></svg>Run <kbd>Ctrl+↵</kbd>
+    </button>
+  </header>
+
+  <div class="pg-main">
+    <nav class="pg-files" aria-label="Files">
+      <div class="pg-files-head">
+        <span>Files</span>
+        <span class="pg-files-actions">
+          <button id="btn-open-dir" type="button" class="pg-ghost" aria-label="Open folder" title="Open a local folder as a project (Chromium only)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8h13v-6.5H7.5L6 4.5z"/></svg>
+          </button>
+          <button id="btn-new-file" type="button" class="pg-ghost pg-plus" aria-label="New file" title="New .c or .h file">+</button>
+        </span>
+      </div>
+      <div id="file-list" class="pg-list"></div>
+      <div class="pg-grow"></div>
+      <div class="pg-examples">
+        <div id="examples-list" class="pg-list pg-examples-list"></div>
+        <button id="btn-examples" type="button" class="pg-examples-toggle" aria-expanded="true" aria-controls="examples-list">
+          <span class="pg-caret" aria-hidden="true">▶</span>Examples
+        </button>
+      </div>
+    </nav>
+
+    <section class="pg-editor" aria-label="Editor">
+      <div id="editor" class="editor"></div>
+    </section>
+
+    <section class="pg-results" aria-label="Results">
+      <div class="pg-tabs-bar">
+        <div class="pg-tabs" role="tablist">
+          <button type="button" role="tab" id="tab-output" aria-controls="panel-output" aria-selected="true">Output</button>
+          <button type="button" role="tab" id="tab-diags" aria-controls="panel-diags" aria-selected="false">Diagnostics (0)</button>
+          <button type="button" role="tab" id="tab-canvas" aria-controls="panel-canvas" aria-selected="false" hidden>Canvas</button>
+          <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" aria-selected="false" hidden>Memory</button>
+        </div>
+        <div class="pg-grow"></div>
+        <button id="btn-stop" type="button" class="pg-small" hidden>Stop</button>
+        <button id="btn-hot" type="button" class="pg-small" aria-pressed="false" title="Recompile and rerun after every edit">Hot reload: off</button>
+      </div>
+      <div class="pg-panels">
+        <div id="panel-output" class="pg-panel" role="tabpanel" aria-labelledby="tab-output">
+          <pre id="output" class="pg-output"></pre>
+          <div id="output-status" class="pg-output-status"></div>
+        </div>
+        <div id="panel-diags" class="pg-panel" role="tabpanel" aria-labelledby="tab-diags" hidden>
+          <p class="pg-empty" id="diags-empty">No diagnostics.</p>
+          <ul id="diags" class="pg-diags"></ul>
+        </div>
+        <div id="panel-canvas" class="pg-panel pg-canvas-panel" role="tabpanel" aria-labelledby="tab-canvas" hidden>
+          <div id="canvas-slot"></div>
+          <p class="pg-hint">Click the canvas to give it keyboard focus.</p>
+        </div>
+        <div id="panel-memory" class="pg-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
+          <div id="memory"></div>
+        </div>
+      </div>
+      <div class="pg-stdin">
+        <label for="stdin">stdin</label>
+        <textarea id="stdin" rows="2" placeholder="Input passed to your program" spellcheck="false"></textarea>
+      </div>
+    </section>
+  </div>
+
+  <footer class="pg-status" aria-live="polite">
+    <span id="status" class="pg-status-items"><span>loading compiler…</span></span>
+    <span id="status-right"></span>
+  </footer>
+
+  <script src="../assets/theme.js"></script>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

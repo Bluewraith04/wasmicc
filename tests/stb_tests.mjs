@@ -180,7 +180,7 @@ export async function runStbTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
 
     const runDecode = async (wasmPath, imgBytes) => {
         const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), {
-            env: { wasmicc_write_fd: (_fd, _p, len) => len },
+            env: { wasmicc_read_fd: () => 0, wasmicc_write_fd: (_fd, _p, len) => len },
         });
         const ptr = instance.exports.alloc_buf(imgBytes.length);
         new Uint8Array(instance.exports.memory.buffer, ptr, imgBytes.length).set(imgBytes);

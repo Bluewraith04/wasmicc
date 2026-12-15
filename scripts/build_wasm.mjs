@@ -43,7 +43,7 @@ export function buildWasmCompiler() {
     fs.mkdirSync(path.dirname(OUT_WASM), { recursive: true });
     const sources = [
         ...collectCFiles(path.join(ROOT, "core")),
-        ...collectCFiles(path.join(ROOT, "subprojects", "c")),
+        ...collectCFiles(path.join(ROOT, "lang", "c")),
         ...collectCFiles(path.join(ROOT, "runtime", "libc", "src")),
         path.join(ROOT, "platform", "embed", "wasm_embed.c"),
     ];
@@ -64,7 +64,7 @@ export function buildWasmCompiler() {
         "-Wl,--strip-all",
         `-I${path.join(ROOT, "core")}`,
         `-I${path.join(ROOT, "core", "headers")}`,
-        `-I${path.join(ROOT, "subprojects", "c")}`,
+        `-I${path.join(ROOT, "lang", "c")}`,
         `-I${path.join(ROOT, "runtime", "libc", "include")}`,
         ...sources,
         "-o",
@@ -98,8 +98,8 @@ export function buildWasmCppCompiler() {
     fs.mkdirSync(path.dirname(outCpp), { recursive: true });
     const sources = [
         ...collectCFiles(path.join(ROOT, "core")),
-        ...collectCFiles(path.join(ROOT, "subprojects", "c")),
-        ...collectCFiles(path.join(ROOT, "subprojects", "cpp")),
+        ...collectCFiles(path.join(ROOT, "lang", "c")),
+        ...collectCFiles(path.join(ROOT, "lang", "cpp")),
         ...collectCFiles(path.join(ROOT, "runtime", "libc", "src")),
         path.join(ROOT, "platform", "embed", "wasm_embed.c"),
     ];
@@ -120,8 +120,8 @@ export function buildWasmCppCompiler() {
         "-Wl,--strip-all",
         `-I${path.join(ROOT, "core")}`,
         `-I${path.join(ROOT, "core", "headers")}`,
-        `-I${path.join(ROOT, "subprojects", "c")}`,
-        `-I${path.join(ROOT, "subprojects", "cpp")}`,
+        `-I${path.join(ROOT, "lang", "c")}`,
+        `-I${path.join(ROOT, "lang", "cpp")}`,
         `-I${path.join(ROOT, "runtime", "libc", "include")}`,
         ...sources,
         "-o",

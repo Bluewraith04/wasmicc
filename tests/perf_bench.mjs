@@ -289,7 +289,7 @@ int main(void) {
 
         const { instance } = await WebAssembly.instantiate(fs.readFileSync(wPath), {
             env: {
-                wasmicc_write_fd: () => 0,
+                wasmicc_read_fd: () => 0, wasmicc_write_fd: () => 0,
                 wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
             },
         });

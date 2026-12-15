@@ -11,7 +11,7 @@ rendered.
 - [6. Environment headers](#6-environment-headers)
 - [7. Power pack: SIMD and GPU](#7-power-pack-simd-and-gpu)
 - [8. Using it from a web page](#8-using-it-from-a-web-page)
-- [9. Running programs: the host ABI](#9-running-programs-the-host-abi)
+- [9. Host ABI](#9-host-abi)
 - [10. Debugging](#10-debugging)
 - [11. Compatibility with GCC and Clang](#11-compatibility-with-gcc-and-clang)
 - [12. Sizes and speed](#12-sizes-and-speed)
@@ -24,30 +24,186 @@ Numbers in this file were measured on 15 Dec 2026.
 
 ## 1. Overview
 
-wasmicc compiles C to WebAssembly. It is small enough to load in a web page, so a page can
-compile and run C without a server. The same compiler runs as a native command-line program, and
-for the same files and flags both produce byte-identical output.
+A small C compiler that runs in the browser.
 
-- `wasmicc` compiles C: C99, C11, C17 and the common C23 features.
-- `wasmicc++` compiles C and C++. **C++ support is experimental**: only a few C++ features work
-  (see [section 4](#c-experimental)). It says so in `--version` and `--help`.
+### Why
 
-How it works:
+<!-- lead -->
+The first hour of learning C is spent on setup, not on C.
 
+To run a C program today you install a compiler, set up a path, and find an editor that knows
+where the compiler is. On Windows that is a list of steps that breaks in ways a beginner cannot
+fix. On a locked-down school laptop it is often not possible at all.
+
+Compiling in the browser should fix this. The existing ways to do it are too heavy or change what
+you are learning:
+
+<!-- rows -->
+| Approach | Problem |
+| --- | --- |
+| Clang and LLVM in WebAssembly | They work, but the download is tens of megabytes and start-up is slow. |
+| Emscripten | Good output, but it is a large native toolchain. It does not run inside a web page. |
+| Online compile services | They need a server and a network connection, and they send your code to someone else. |
+| C interpreters | They do not run real C at real speed. |
+| Fantasy consoles | They solve setup by inventing their own language. What you learn there does not carry over. |
+
+wasmicc is a compiler small enough to ship with a web page, fast enough to recompile while you
+type, and strict enough that standard C you write with it also builds with GCC and Clang.
+
+### What it is
+
+wasmicc is two compilers built from one source tree:
+
+<!-- cards -->
+- `wasmicc` — Compiles C: C99, C11, C17 and the common C23 features.
+- `wasmicc++` (experimental) — Compiles C and C++. Only `extern "C"`, plain control flow and a few
+  simple member function calls pass the feature checks so far; most of C++ and the C++ standard
+  library do not work yet ([details](#c-experimental)). It says so in `--version` and `--help`.
+
+Both turn source code directly into WebAssembly. No LLVM, Clang, Emscripten or server is involved.
+Both are written in plain C99 with no third-party code, and the C compiler can compile itself.
+
+The same compiler runs inside a web page or Web Worker as a `.wasm` file, and on the command line
+as a normal native program. Given the same files and flags, both produce byte-identical output.
+
+Around the compilers ship:
+
+- a C library: `malloc`, stdio over virtual files, `string.h`, all of C99 `math.h`, correctly
+  rounded `printf`, `scanf` and `strtod`, `time.h` with the host clock, and most other C17 headers
+  (there is no `threads.h`);
+- a small set of headers for graphics, input, audio, time, storage and calling JavaScript
+  (`wasm_gfx.h`, `wasm_input.h`, `wasm_audio.h`, `wasm_sys.h`, `wasm_mem.h`, `wasm_js.h`);
+- an optional power pack with SIMD and GPU libraries;
+- an experimental C++ standard library for `wasmicc++`.
+
+> **The C toolchain is about 120 KB gzipped.** Adding C++ brings it to about 160 KB.
+
+### What makes it different
+
+<!-- features -->
+- **No dialect.** wasmicc accepts ISO C and a short, listed set of GCC and Clang extensions.
+  Standard C you write here builds unchanged with GCC or Clang.
+- **Checked against Clang.** 283 checks compile each program with wasmicc and with Clang and
+  compare the output. Every C99, C11, C23, preprocessor, C library and command-line check passes.
+  What does not work is listed by name, and the suite fails if a listed limitation starts working.
+  The public c-testsuite passes 207 of 220.
+- **GCC and Clang flags.** Accepts the flags build scripts commonly pass: `-c`, `-o`, `-I`, `-D`,
+  `-std=`, `-O*`, `-W*`, `-g`, `-E`, `-M` and friends, `--sysroot`, `--target=wasm32`. Flags that
+  mean nothing for WebAssembly are accepted and do nothing. Any other unknown flag is an error that
+  names it.
+- **Clang-compatible output.** Struct layout, padding, bitfields and the stack pointer follow the
+  wasm32 C ABI Clang uses. The import and export macros in `<wasmicc.h>` expand to Clang's own
+  attributes.
+- **Small.** The C compiler is 60 KB gzipped. An empty program is 53 bytes; a hello world with
+  `puts` is about 6 KB.
+- **Fast to compile.** A 300-line program compiles in 4–10 ms with the browser build. That is fast
+  enough to recompile on every change.
+- **Errors written for people.** Diagnostics point at the file, line and column, and suggest a fix
+  where there is a likely one. The browser API also returns them as structured data, so editors can
+  mark them.
+- **Safety checks when you ask.** With `-g`, the program traps with a source location on null
+  pointer use, out-of-bounds access to arrays of known size, stack overflow and use of a dead stack
+  variable. `-ftrapv` adds signed overflow checks. Without these flags, none of the checks are in
+  the output.
+- **Runs offline.** Load the playground once and it works with no network after. Nothing you write
+  leaves your machine. Tested in Chrome so far.
+- **Ships as one file.** A program that uses the C library and `wasm_gfx.h` can be exported as a
+  single HTML file that runs when opened from disk.
+- **Works with Rust.** The runtime is plain WebAssembly imports, so Rust built with standard
+  `rustc` can use the same host through a small bindings crate.
+
+### How it works
+
+<!-- pipeline -->
 ```
-source files -> preprocessor -> C or C++ frontend -> lowering -> WebAssembly writer -> linker -> program.wasm -> host
+source files -> preprocessor -> C or C++ frontend -> lowering -> WebAssembly writer -> linker -> program.wasm -> host: browser or runner
 ```
 
 - The compiler never touches the disk or network itself. Every `#include` goes through a file
   loader that the host supplies: memory or the browser's private file system in a page, the real
   disk on the command line.
 - There is no large optimizer. wasmicc does cheap work (constant folding, keeping simple locals out
-  of memory, removing unused code and data) and leaves the rest to the WebAssembly engine.
+  of memory, removing unused code and data) and leaves the rest to the WebAssembly engine. On the
+  benchmark set the output runs on average about 2.5 times slower than GCC/Clang `-O2` native code.
 - Locals whose address is never taken live in WebAssembly locals. Everything else lives on a stack
-  in linear memory, which grows down toward address 0, so a stack overflow traps.
+  in linear memory, which grows down toward address 0, so a stack overflow traps instead of
+  corrupting data.
+- The linker drops every function and piece of data nothing uses.
 - The C compiler contains no C++ code. `wasmicc++` adds the C++ frontend on top of the same core.
 
-The compiler is written in plain C99 with no third-party code.
+### Using it
+
+#### Command line
+
+```sh
+wasmicc hello.c -o hello.wasm
+wasmicc -std=c11 -Iinclude -DDEBUG=1 -c a.c -o a.o
+wasmicc -c b.c -o b.o
+wasmicc a.o b.o -lm -o app.wasm
+```
+
+Run the result with Node:
+
+```sh
+node platform/host_abi/wasmicc_run.mjs app.wasm
+```
+
+C++ with `wasmicc++` (experimental):
+
+<!-- experimental -->
+```sh
+wasmicc++ main.cpp -o main.wasm
+```
+
+#### In a web page
+
+```html
+<script type="module">
+  import { wasmiccCreateCompiler } from "./wasmicc/wasmicc_embed.mjs";
+  import { wasmiccCreateHost, runMain } from "./wasmicc/wasmicc_host.mjs";
+
+  // Loads wasmicc.wasm and packs/ from next to wasmicc_embed.mjs.
+  const cc = await wasmiccCreateCompiler({ useWorker: true });
+
+  const res = await cc.compile({
+    files: { "/main.c": '#include <stdio.h>\nint main(void) { puts("hi"); return 0; }\n' },
+    args: ["/main.c", "-o", "/out.wasm"],
+  });
+  if (!res.ok) throw new Error(res.stderr);
+
+  const host = wasmiccCreateHost({ onStdout: (t) => console.log(t) });
+  const { instance } = await WebAssembly.instantiate(res.wasm, host.importObject);
+  host.bindMemory(instance.exports.memory);
+  const status = runMain(instance); // runs main and atexit handlers, flushes stdout
+</script>
+```
+
+Here `wasmicc/` is the `dist/` folder of the npm package
+([section 8](#8-using-it-from-a-web-page)). Serve it as static files from any host: no special
+server headers, no cross-origin isolation, no backend. If a source includes `wasm_simd.h`,
+`wasm_gpu.h` or `webgpu.h`, `compile()` fetches the power pack first, once.
+
+#### Exporting and importing functions
+
+```c
+#include <wasmicc.h>
+
+WASMICC_IMPORT("env", "log_number") void log_number(int n);
+
+WASMICC_EXPORT("add") int add(int a, int b) { return a + b; }
+```
+
+These expand to Clang's `import_module`, `import_name` and `export_name` attributes, so the same
+file builds with `clang --target=wasm32`.
+
+### Try it
+
+The playground is an editor that runs in the browser: write C, press Ctrl+Enter, and it compiles
+and runs in the tab. It works offline after the first visit. Its source is in
+`platform/playground/`; `node scripts/serve_site.mjs` serves it with these docs
+([section 8](#the-playground)).
+
+<!-- site-html: <a class="btn" href="playground/">Open the playground</a> -->
 
 ---
 
@@ -117,7 +273,8 @@ node platform/host_abi/wasmicc_run.mjs hello.wasm
 
 The runner calls `main`, runs `atexit` handlers, flushes output and exits with the program's
 status. Options: `--entry=<export>` to call another exported function, `--kv=<file>` for the file
-that stores the key-value data of `wasm_sys.h` (default `.wasmicc_kv.json`).
+that stores the key-value data of `wasm_sys.h` (default `.wasmicc_kv.json`). A program that reads
+stdin gets the runner's standard input: `node platform/host_abi/wasmicc_run.mjs app.wasm < input.txt`.
 
 ---
 
@@ -266,7 +423,8 @@ Missing on purpose: processes, signals, threads, sockets. `getenv` returns `NULL
 
 - **Memory:** `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc`; 16-byte alignment; `NULL`
   when memory runs out. With `-g`, invalid and double `free` trap.
-- **stdio:** `stdout` is line-buffered and `stderr` unbuffered; both go to the host. `fopen`
+- **stdio:** `stdout` is line-buffered and `stderr` unbuffered; both go to the host. `stdin` reads
+  from the host (the runner's standard input, or the `stdin` option in a page). `fopen`
   reads and writes the virtual file system. Output is flushed at exit.
 - **printf and scanf:** every C99 conversion, including `%a`, `%n`, `%[...]`, field widths and
   length modifiers. `printf` prints the exact decimal value of a double, correctly rounded.
@@ -286,7 +444,7 @@ Missing on purpose: processes, signals, threads, sockets. `getenv` returns `NULL
 
 Plain C headers for what a program needs from its surroundings. They are part of the base
 download, add nothing to a program that does not include them, and declare WebAssembly imports
-that the host provides ([section 9](#9-running-programs-the-host-abi)).
+that the host provides ([section 9](#9-host-abi)).
 
 | Header | Covers |
 | --- | --- |
@@ -294,7 +452,7 @@ that the host provides ([section 9](#9-running-programs-the-host-abi)).
 | `wasm_gfx.h` | A linear framebuffer and 2D canvas drawing. |
 | `wasm_input.h` | Keyboard, pointer and gamepad state and events. |
 | `wasm_audio.h` | A PCM sample buffer filled at a fixed rate. |
-| `wasm_sys.h` | Monotonic and wall clocks, frame callback, key-value storage. |
+| `wasm_sys.h` | Monotonic and wall clocks, the frame callback (`sys_on_frame`), key-value storage. |
 | `wasm_js.h` | Calling page JavaScript and being called from it; passing UTF-8 strings and bytes. Not available in the command-line runner. |
 
 The function lists are in the headers themselves, in `runtime/env/`.
@@ -390,35 +548,76 @@ It returns `{ compile, loadPack, hasPack, terminate }`. `compile({ files, args }
 `length`, `message` and `fix`. One compiler instance can be reused for many compiles without
 leaking memory.
 
-`wasmiccCreateHost(options)` takes `onStdout`, `onStderr`, `canvas`, `kvStore`, `jsImports` and
-related options, and returns `importObject` and `bindMemory`. `runMain(instance)` returns the exit
-status; `exit()` inside the program ends it with that status.
+`wasmiccCreateHost(options)` takes `onStdout`, `onStderr`, `stdin` (a string or bytes the
+program reads as its input), `canvas`, `kvStore`, `jsImports` and related options, and returns
+`importObject`, `bindMemory` and `pushEvent`. `runMain(instance)` returns the exit status;
+`exit()` inside the program ends it with that status.
 
-`exportStandaloneHtml({ title, wasmBytes, entry })` returns one HTML file that contains the
-program and runs when opened from disk.
+A program that draws calls `sys_on_frame(fn)` from `wasm_sys.h` and returns from `main`. The page
+then calls `fn` once per display frame:
 
-### The lab
-
-`platform/pwa/` is a small offline-capable editor: a file list, Run, a memory view, hot reload,
-opening a local folder, and caching for offline use. It is **C only**: it loads `wasmicc.wasm`
-and never `wasmicc++.wasm`, does not cache the C++ pack, and refuses to create C++ files. It
-compiles `main.c`.
-
-To try it locally, after `node scripts/build_packs.mjs`:
-
-```sh
-node scripts/serve_lab.mjs        # http://127.0.0.1:8080/pwa/ (pass a port to change it)
+```js
+const status = runMain(instance);
+const loop = startFrameLoop(instance, host);   // from wasmicc_host.mjs; returns { stop, done }
+const result = await loop.done;                // { status } when the program stops or calls exit()
 ```
 
-The lab expects `/wasmicc.wasm` and `/packs/` at the server root and the embed and host files at
-`/embed/` and `/host_abi/`; `serve_lab.mjs` serves that layout from `build/dist` and `platform/`.
+`wasmiccAttachInput(canvas, host)` feeds keyboard and pointer events on the canvas to
+`wasm_input.h`. The GPU hosts are separate modules: `wasmiccCreateGpuHost` (`wasm_gpu.h`) and
+`wasmiccCreateWebGpuHost` (`webgpu.h`); add their `imports` to the import object as
+`wasmicc_gpu` and `wasmicc_webgpu`. `platform/playground/app.mjs` shows all of this in use.
+
+`exportStandaloneHtml({ title, wasmBytes, entry, stdin })` returns one HTML file that contains
+the program and runs when opened from disk. It supports the C library and `wasm_gfx.h`, including
+frame callbacks; it does not include the GPU hosts or `wasm_js.h`.
+
+### The playground
+
+`platform/playground/` is the editor in the browser, and a worked example of the API above. It is
+**C only**: it loads `wasmicc.wasm` and never `wasmicc++.wasm`, and refuses to create C++ files.
+
+- Files are kept in the browser's private file system. Every `.c` file in the project is compiled
+  together; `-I` points at the project folder. "Open folder" (Chromium only) copies the `.c` and
+  `.h` files of a local folder in.
+- The flags box takes any `wasmicc` flags. The stdin box is the program's input.
+- Output, Diagnostics (click one to jump to it), Canvas (shown when the program draws) and Memory
+  (shown with `-g`: memory size, stack pointer and a hex view after the run).
+- Programs that do not draw run in a Web Worker, so Stop ends a program that never returns.
+  Programs that draw run on the page; one that never returns from `main` freezes the tab.
+- Hot reload recompiles and reruns a moment after each edit. Export as HTML downloads the program
+  as one file. Work offline caches the compiler, every pack and the examples; the compiler and
+  the packs C needs are also cached on the first visit.
+- Examples: hello world, reading input, structs and pointers, a bouncing ball (`wasm_gfx.h`),
+  decoding a PNG with the unmodified `stb_image.h`, a SIMD loop (`-msimd128`) and a WebGPU
+  triangle (`-lwebgpu`).
+
+### The site
+
+`node scripts/build_site.mjs` builds the docs site and the playground into `build/site/`:
+
+```
+index.html, <section>.html   this file, one page per section
+assets/                      site.css, theme.js, highlight.mjs
+playground/                  the playground
+wasmicc/                     the npm package's dist/ folder: compiler, packs, host files
+```
+
+Every URL in the site is relative, so it works at a domain root or under a sub-path such as
+`https://<user>.github.io/wasmicc/`. To try it locally:
+
+```sh
+node scripts/serve_site.mjs --build    # http://127.0.0.1:8080/wasmicc/ (pass a port to change it)
+```
+
+`.github/workflows/pages.yml` publishes `build/site` to GitHub Pages when it is run by hand.
 
 ---
 
-## 9. Running programs: the host ABI
+## 9. Host ABI
 
 A compiled program talks to its host through a fixed, versioned set of WebAssembly imports in four
-groups: graphics, input, audio and system (clocks, key-value storage, stdout/stderr). The GPU
+groups: graphics, input, audio and system (clocks, frame callback, key-value storage), plus `env` for
+stdin, stdout, stderr and `exit`. The GPU
 libraries add optional groups. Values crossing the boundary are only integers, floats and pointers
 into linear memory.
 
@@ -445,7 +644,8 @@ bindings crate over the four groups.
   double `free`.
 - **`-ftrapv`** traps on signed integer overflow.
 - Without these flags none of the checks are in the output.
-- The lab's memory view (needs `-g`) shows stack frames, globals and heap blocks.
+- With `-g`, the playground's Memory tab shows the size of memory, the stack pointer after the
+  run and a hex view of linear memory.
 
 ---
 
@@ -465,18 +665,18 @@ bindings crate over the four groups.
 
 | File | Size (gzip) |
 | --- | --- |
-| `wasmicc.wasm` (C) | 59.5 KB (165,588 bytes raw) |
+| `wasmicc.wasm` (C) | 59.5 KB (165,700 bytes raw) |
 | `wasmicc++.wasm` (C and C++, C++ headers built in) | 97.7 KB (307,453 bytes raw) |
 | `libc` pack | 44.8 KB |
-| environment headers pack | 3.6 KB |
+| environment headers pack | 3.8 KB |
 | `stl-rt` pack (C++ only) | 0.8 KB |
-| `wasmicc_host.mjs` | 5.0 KB |
-| `wasmicc_embed.mjs` | 5.0 KB |
+| `wasmicc_host.mjs` | 5.9 KB |
+| `wasmicc_embed.mjs` | 5.3 KB |
 | power pack (optional) | 17.5 KB |
 
-The base download for C is about 118 KB gzipped.
+The base download for C is about 119 KB gzipped.
 
-Program sizes: an empty program is 53 bytes. A hello world with `puts` is 5,821 bytes; one that
+Program sizes: an empty program is 53 bytes. A hello world with `puts` is 5,845 bytes; one that
 calls `printf` is about 16.7 KB, because `printf` always includes the floating-point formatter.
 
 Compile speed, with the browser build: loading the compiler takes under 5 ms; a 300-line program
@@ -495,11 +695,11 @@ Source layout:
 | Path | Contents |
 | --- | --- |
 | `core/` | Shared by C and C++: source and diagnostics, preprocessor, lowering, WebAssembly writer, linker, driver. No OS calls. |
-| `subprojects/c/` | The C frontend. |
-| `subprojects/cpp/` | The C++ frontend and C++ headers (experimental). |
+| `lang/c/` | The C frontend. |
+| `lang/cpp/` | The C++ frontend and C++ headers (experimental). |
 | `cli/` | The native command line (the only code that touches the file system). |
 | `runtime/` | C library, environment headers, `stl_rt`, SIMD, GPU and WebGPU libraries. |
-| `platform/` | Browser embed, host shim and runner, lab, Rust bindings. |
+| `platform/` | Browser embed, host shim and runner, playground, docs site styles, Rust bindings. |
 | `scripts/` | Browser build, packs, generators, guardrail checks. |
 | `tests/` | `harness.mjs` runs everything; `feature_tests.mjs` is the feature suite. |
 
@@ -520,7 +720,7 @@ Browser tests need Playwright: `npm ci` and `npx playwright install chromium` in
 `tests/browser_deps/`. Then:
 
 ```sh
-node tests/platform_tests.mjs   # Rust bindings (needs cargo), lab and service worker in Chromium
+node tests/platform_tests.mjs   # Rust bindings (needs cargo), the docs site and the playground under a sub-path in Chromium
 node tests/browser_tests.mjs    # embed API in Chromium
 node tests/gpu_tests.mjs        # GPU and WebGPU; needs a real GPU and Chrome (not run in CI)
 node tests/webgpu_tests.mjs
@@ -536,8 +736,8 @@ sanitizer check. CI does not run the GPU tests.
 Rules for contributions:
 
 - Plain C99, no third-party code, no warnings with `-Wall -Wextra`.
-- No `<stdio.h>` or OS calls in `core/` or `subprojects/`.
-- No C++ concepts in `core/` or `subprojects/c/`; the C-only build must contain no C++ code.
+- No `<stdio.h>` or OS calls in `core/` or `lang/`.
+- No C++ concepts in `core/` or `lang/c/`; the C-only build must contain no C++ code.
 - The only spellings of the name are `wasmicc` and `WASMICC`.
 - The C compiler compiles itself, and that build must give byte-identical output.
 
@@ -558,4 +758,4 @@ update this file in the same change.
 - Large files compile slowly (`stb_image.h`: about a quarter of a second).
 - Browser testing has covered Chrome only.
 - The runner is a Node/Bun script, not a native binary.
-- The lab is C only, compiles `main.c` only, and must be served from a site root.
+- The playground is C only. A drawing program that never returns from `main` freezes the tab.

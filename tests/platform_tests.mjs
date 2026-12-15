@@ -1,192 +1,252 @@
+// Platform tests: the Rust bindings, the playground's modules in Node, and the built site (docs and
+// playground) in Chromium, served under a sub-path the way GitHub Pages serves a project site.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { wasmicc_vfs } from "../platform/pwa/vfs.mjs";
-import { inspectWasmMemory, renderMemoryVisualizerSvg } from "../platform/pwa/memvis.mjs";
-import { wasmicc_hotreload_session } from "../platform/pwa/hotreload.mjs";
-import { wasmiccCreateCompiler } from "../platform/embed/wasmicc_embed.mjs";
-import { wasmiccCreateHost } from "../platform/host_abi/wasmicc_host.mjs";
+import { wasmicc_vfs } from "../platform/playground/vfs.mjs";
+import { hexDump } from "../platform/playground/memview.mjs";
+import { EXAMPLES } from "../platform/playground/examples.mjs";
+import { wasmiccCreateCompiler, exportStandaloneHtml } from "../platform/embed/wasmicc_embed.mjs";
+import { wasmiccCreateHost, runMain, startFrameLoop } from "../platform/host_abi/wasmicc_host.mjs";
+import { buildSite } from "../scripts/build_site.mjs";
+import { startSiteServer } from "../scripts/serve_site.mjs";
 
 const ROOT = process.cwd();
 const PLAYWRIGHT_ENTRY = path.join(ROOT, "tests", "browser_deps", "node_modules", "playwright", "index.mjs");
+const BASE = "/wasmicc/";
 
 function fail(msg) {
     console.error("FAIL [platform]:", msg);
     process.exit(1);
 }
 
-const MIME = {
-    ".html": "text/html; charset=utf-8",
-    ".mjs": "application/javascript; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
-    ".json": "application/json; charset=utf-8",
-    ".webmanifest": "application/manifest+json; charset=utf-8",
-    ".wasm": "application/wasm",
-    ".css": "text/css; charset=utf-8",
-};
-
-function startStaticServer() {
-    const server = http.createServer((req, res) => {
-        const cleanUrl = (req.url || "/").split("?")[0];
-        let filePath = null;
-        if (cleanUrl === "/" || cleanUrl === "/wasmicc.wasm" || cleanUrl.startsWith("/packs/")) {
-            filePath = path.join(ROOT, "build", "dist", cleanUrl === "/" ? "index.html" : cleanUrl.slice(1));
-        } else if (cleanUrl.startsWith("/pwa/") || cleanUrl.startsWith("/embed/") || cleanUrl.startsWith("/host_abi/")) {
-            filePath = path.join(ROOT, "platform", cleanUrl.slice(1));
-        } else {
-            filePath = path.join(ROOT, "build", "dist", cleanUrl.slice(1));
+/** Every relative href and src in the site's HTML must point at a file in the site. */
+function checkSiteLinks(siteDir) {
+    let checked = 0;
+    for (const file of fs.readdirSync(siteDir, { recursive: true })) {
+        if (!String(file).endsWith(".html")) continue;
+        const html = fs.readFileSync(path.join(siteDir, file), "utf8");
+        const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+        for (const m of html.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+            const ref = m[1];
+            if (/^(https?:|mailto:|data:|blob:)/.test(ref)) continue;
+            if (ref.startsWith("/")) fail(`${file}: absolute URL ${ref} breaks under a sub-path`);
+            const [target, hash] = ref.split("#");
+            let p = target ? path.join(siteDir, path.dirname(String(file)), target) : path.join(siteDir, String(file));
+            if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, "index.html");
+            if (!fs.existsSync(p)) fail(`${file}: broken link ${ref}`);
+            if (hash && p.endsWith(".html")) {
+                const targetIds = target ? new Set([...fs.readFileSync(p, "utf8").matchAll(/\sid="([^"]+)"/g)].map((x) => x[1])) : ids;
+                if (!targetIds.has(hash)) fail(`${file}: link ${ref} has no #${hash} target`);
+            }
+            checked++;
         }
-        if (cleanUrl === "/pwa/") filePath = path.join(ROOT, "platform", "pwa", "index.html");
-
-        if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-            res.writeHead(404);
-            res.end("Not Found");
-            return;
-        }
-        const ext = path.extname(filePath).toLowerCase();
-        res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
-        fs.createReadStream(filePath).pipe(res);
-    });
-    return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => {
-            const addr = server.address();
-            resolve({ server, port: addr.port });
-        });
-    });
+    }
+    return checked;
 }
 
 export async function runPlatformTests() {
-    // 1. Rust Host ABI bindings (FR-HOST-07)
+    // 1. Rust host ABI bindings
     const cargoTest = spawnSync("cargo", ["test", "--manifest-path", path.join(ROOT, "platform", "bindings", "Cargo.toml")], {
         encoding: "utf8",
     });
-    if (cargoTest.status !== 0) {
-        fail(`cargo test failed:\n${cargoTest.stderr || cargoTest.stdout}`);
-    }
+    if (cargoTest.status !== 0) fail(`cargo test failed:\n${cargoTest.stderr || cargoTest.stdout}`);
     console.log("  [platform] Rust bindings cargo test: PASSED");
 
-    // 2. Multi-file VFS + embed compiler (FR-PLT-03)
+    // 2. The playground's project files and compile arguments, in Node
     const vfs = new wasmicc_vfs({ preferOpfs: false });
     await vfs.init();
-    await vfs.writeFile("include/math_util.h", "static inline int mul2(int x) { return x * 2; }\n");
-    await vfs.writeFile("main.c", '#include "include/math_util.h"\nint g_ptr_val = 21;\nint *g_ptr = &g_ptr_val;\nint main(void) { return mul2(*g_ptr); }\n');
-    const wasmBytes = fs.readFileSync(path.join(ROOT, "build", "dist", "wasmicc.wasm"));
-    const compiler = await wasmiccCreateCompiler({ wasmBytes });
-    const vfiles = vfs.toVirtualFilesMap("/project");
-    const cRes = await compiler.compile({
-        files: vfiles,
-        args: ["-I", "/project", "-o", "/out.wasm", "/project/main.c"],
+    await vfs.writeFile("util.h", "static inline int mul2(int x) { return x * 2; }\n");
+    await vfs.writeFile("main.c", '#include "util.h"\nint helper(void);\nint main(void) { return mul2(helper()); }\n');
+    await vfs.writeFile("helper.c", "int helper(void) { return 21; }\n");
+    const compiler = await wasmiccCreateCompiler({
+        wasmUrl: pathToFileURL(path.join(ROOT, "build", "dist", "wasmicc.wasm")).href,
+        manifestUrl: pathToFileURL(path.join(ROOT, "build", "dist", "packs", "manifest.json")).href,
     });
-    if (!cRes.ok) fail(`VFS multi-file compile failed:\n${cRes.stderr}`);
-
-    // 3. Live Memory & Pointer Visualizer (FR-PLT-04)
+    const sources = vfs.listFiles().filter((f) => f.endsWith(".c")).map((f) => `/project/${f}`);
+    const cRes = await compiler.compile({ files: vfs.toVirtualFilesMap("/project"), args: ["-I", "/project", ...sources, "-o", "/out.wasm"] });
+    if (!cRes.ok) fail(`multi-file compile failed:\n${cRes.stderr}`);
     const host = wasmiccCreateHost();
-    const mod = await WebAssembly.compile(cRes.wasm);
-    const inst = await WebAssembly.instantiate(mod, host.importObject);
-    if (inst.exports.memory) host.bindMemory(inst.exports.memory);
-    const exitCode = inst.exports.main();
-    if (exitCode !== 42) fail(`VFS multi-file program expected 42, got ${exitCode}`);
+    const inst = (await WebAssembly.instantiate(cRes.wasm, host.importObject)).instance;
+    host.bindMemory(inst.exports.memory);
+    if (runMain(inst) !== 42) fail("multi-file program did not return 42");
+    await vfs.clear();
+    if (vfs.listFiles().length !== 0) fail("vfs.clear() left files behind");
+    const dump = hexDump(new Uint8Array([72, 105, 0, 255]), 0, 1);
+    if (!dump.includes("48 <span class=\"sp\">69</span> 00 ff") || !dump.includes("Hi..")) fail(`hexDump output unexpected:\n${dump}`);
+    console.log("  [platform] project files, multi-file compile, memory view: PASSED");
 
-    const snap = inspectWasmMemory(inst, {
-        globals: [
-            { name: "g_ptr_val", type: "i32", addr: 65536, size: 4, isPointer: false },
-            { name: "g_ptr", type: "i32*", addr: 65540, size: 4, isPointer: true },
-        ],
-        heapBlocks: [{ addr: 66000, size: 32, label: "demo_blk" }],
-    });
-    const svg = renderMemoryVisualizerSvg(snap);
-    if (!svg.includes('data-wasmicc-memvis="1"') || !svg.includes("Shadow Stack")) {
-        fail("Live Memory Visualizer SVG missing expected nodes");
+    // 3. Frame callbacks: sys_on_frame + startFrameLoop, stopping by NULL and by exit()
+    const frameSrc = (end) => `#include <stdio.h>\n#include <stdlib.h>\n#include <wasm_sys.h>\nstatic int n;\n` +
+        `static void frame(double ms) { (void)ms; printf("frame %d\\n", ++n); if (n == 3) { ${end} } }\n` +
+        `int main(void) { sys_on_frame(frame); return 0; }\n`;
+    for (const [end, want] of [["sys_on_frame(NULL);", 0], ["exit(7);", 7]]) {
+        const r = await compiler.compile({ files: { "/f.c": frameSrc(end) }, args: ["/f.c", "-o", "/f.wasm"] });
+        if (!r.ok) fail(`frame program failed to compile:\n${r.stderr}`);
+        let out = "";
+        const h = wasmiccCreateHost({ onStdout: (t) => { out += t; } });
+        const i = (await WebAssembly.instantiate(r.wasm, h.importObject)).instance;
+        h.bindMemory(i.exports.memory);
+        runMain(i);
+        const res = await startFrameLoop(i, h, { requestFrame: (f) => setTimeout(f, 0), afterFrame: () => i.exports.__wasmicc_finish?.() }).done;
+        if (res.status !== want || !out.includes("frame 3") || out.includes("frame 4")) {
+            fail(`frame loop (${end}) gave status ${res.status}, output ${JSON.stringify(out)}`);
+        }
     }
-    console.log("  [platform] VFS + Live Memory Visualizer: PASSED");
+    console.log("  [platform] frame loop (sys_on_frame, startFrameLoop): PASSED");
 
-    // 4. Hot-Reload & Deterministic Replays (FR-PLT-05)
-    const hrSrc1 = `
-static unsigned char state_buf[64];
-__attribute__((export_name("get_state_ptr")))
-int get_state_ptr(void) { return (int)(unsigned long)&state_buf[0]; }
-__attribute__((export_name("step")))
-int step(int frame) {
-    state_buf[0] = (unsigned char)(state_buf[0] + 1);
-    return (int)state_buf[0];
-}
-int main(void) { return 0; }
-`;
-    const hrSrc2 = `
-static unsigned char state_buf[64];
-__attribute__((export_name("get_state_ptr")))
-int get_state_ptr(void) { return (int)(unsigned long)&state_buf[0]; }
-__attribute__((export_name("step")))
-int step(int frame) {
-    state_buf[0] = (unsigned char)(state_buf[0] + 10);
-    return (int)state_buf[0];
-}
-int main(void) { return 0; }
-`;
-    const instantiateHr = async (bytes) => {
-        const m = await WebAssembly.compile(bytes);
-        const h = wasmiccCreateHost();
-        const i = await WebAssembly.instantiate(m, h.importObject);
-        return { instance: i, stateBaseAddr: i.exports.get_state_ptr() };
-    };
-    const rHr1 = await compiler.compile({ files: { "/hr1.c": hrSrc1 }, args: ["-o", "/out.wasm", "/hr1.c"] });
-    if (!rHr1.ok) fail(`hr1 compile failed:\n${rHr1.stderr}`);
-    const session = new wasmicc_hotreload_session({ stateSize: 64 });
-    const i1 = await instantiateHr(rHr1.wasm);
-    session.attachInstance(i1.instance, i1.stateBaseAddr);
-    session.recordEvent(1, 65, 1);
-    const s1 = session.stepFrame(host, "step");
-    if (s1 !== 1) fail(`hot-reload step 1 expected 1, got ${s1}`);
-    const reloaded = await session.hotReload(
-        async (src) => {
-            const r = await compiler.compile({ files: { "/hr2.c": src }, args: ["-o", "/out.wasm", "/hr2.c"] });
-            if (!r.ok) throw new Error(r.stderr);
-            return r.wasm;
-        },
-        instantiateHr,
-        hrSrc2
-    );
-    const s2 = session.stepFrame(host, "step");
-    if (s2 !== 11) fail(`hot-reload preserved state expected 11, got ${s2}`);
-    const replayJson = session.exportReplay();
-    const fresh = await instantiateHr(rHr1.wasm);
-    const replayOut = session.replayInto(host, fresh.instance, replayJson, "step");
-    if (replayOut !== 2) fail(`deterministic replay expected 2, got ${replayOut}`);
-    console.log(`  [platform] Hot-Reload (${reloaded.compileMs.toFixed(2)} ms) & Replay: PASSED`);
-
-    // 5. Offline PWA Lab + Service Worker + Pack Prefetch in Playwright Chromium (FR-PLT-01, FR-PLT-02, LIB-DIST-13)
-    if (!fs.existsSync(PLAYWRIGHT_ENTRY)) {
-        fail("Playwright not installed in tests/browser_deps");
+    // 4. Every example compiles
+    for (const ex of EXAMPLES) {
+        const files = {};
+        for (const [k, v] of Object.entries(ex.files)) files[`/project/${k}`] = v;
+        for (const k of Object.keys(ex.fetch || {})) files[`/project/${k}`] = fs.readFileSync(path.join(ROOT, "tests", "fixtures", k), "utf8");
+        const r = await compiler.compile({ files, args: [...ex.flags.split(" "), "-I", "/project", "/project/main.c", "-o", "/out.wasm"] });
+        if (!r.ok) fail(`example "${ex.title}" does not compile:\n${r.stderr}`);
     }
+    console.log(`  [platform] ${EXAMPLES.length} playground examples compile: PASSED`);
+
+    // 5. The site: built, every link resolves, no absolute URLs
+    const { out: siteDir, pages } = buildSite();
+    const links = checkSiteLinks(siteDir);
+    console.log(`  [platform] site: ${pages.length} pages, ${links} links resolve: PASSED`);
+
+    // 6. In Chromium, under a sub-path
+    if (!fs.existsSync(PLAYWRIGHT_ENTRY)) fail("Playwright not installed in tests/browser_deps");
     const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
-    const { server, port } = await startStaticServer();
+    const { server, url } = await startSiteServer({ base: BASE });
     const browser = await chromium.launch({ headless: true });
     try {
-        const context = await browser.newContext();
+        const context = await browser.newContext({ acceptDownloads: true, colorScheme: "light" });
         const page = await context.newPage();
         const pageErrors = [];
         page.on("pageerror", (e) => pageErrors.push(String(e)));
+        page.on("dialog", (d) => d.accept());
 
-        await page.goto(`http://127.0.0.1:${port}/pwa/index.html`, { waitUntil: "networkidle" });
-        await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.ready, null, { timeout: 10000 });
-        await page.click("#btn-prefetch");
-        await page.waitForFunction(
-            () => (document.getElementById("status-text")?.textContent || "").includes("Offline ready"),
-            null,
-            { timeout: 15000 }
-        );
+        // Docs: the overview page, the theme toggle, a section page.
+        await page.goto(url, { waitUntil: "networkidle" });
+        if (!(await page.textContent(".hero h1")).includes("wasmicc")) fail("docs index has no hero");
+        await page.click("[data-theme-toggle]");
+        if ((await page.getAttribute("html", "data-theme")) !== "dark") fail("theme toggle did not switch to dark");
+        await page.click("text=Command line");
+        await page.waitForURL(/command-line\.html$/);
+        if (!(await page.textContent("h1.page-title")).includes("Command line")) fail("command-line page title missing");
+        console.log("  [platform] docs pages and theme toggle (Chromium): PASSED");
+
+        // Playground: the theme carries over; the hello example runs.
+        await page.click("text=Playground");
+        await page.waitForFunction(() => document.documentElement.dataset.ready === "1", null, { timeout: 20000 });
+        if ((await page.getAttribute("html", "data-theme")) !== "dark") fail("theme did not carry over to the playground");
+        const status = () => page.textContent("#output-status");
+        const runAndWait = async (re = /exited|failed|trapped|stopped/) => {
+            await page.click("#btn-run");
+            await page.waitForFunction((src) => new RegExp(src).test(document.getElementById("output-status").textContent), re.source, { timeout: 30000 });
+            return { out: await page.textContent("#output"), status: await status() };
+        };
+        const example = async (title) => {
+            await page.click(`#examples-list >> text=${title}`);
+            await page.waitForFunction((t) => document.querySelector("#examples-list .item.active")?.textContent === t, title);
+        };
+        let r = await runAndWait();
+        if (!r.out.includes("hello, world") || r.status !== "exited with code 0") fail(`hello: ${JSON.stringify(r)}`);
+        if (!/out\.wasm \d/.test(await page.textContent("#status"))) fail("status bar has no out.wasm size");
+
+        await example("Reading input");
+        r = await runAndWait();
+        if (!r.out.includes("Hello, Ada.") || !r.out.includes("3 + 4 = 7")) fail(`stdin example: ${JSON.stringify(r)}`);
+
+        await example("Structs and pointers");
+        r = await runAndWait();
+        if (!r.out.includes("1 -> 4 -> 9 -> 16 -> 25")) fail(`structs example: ${JSON.stringify(r)}`);
+
+        await example("A SIMD loop");
+        r = await runAndWait();
+        if (!r.out.includes("out[10] = 11.0")) fail(`SIMD example: ${JSON.stringify(r)}`);
+
+        await example("Decode an image (stb_image)");
+        r = await runAndWait();
+        if (!r.out.includes("decoded 16 x 12")) fail(`stb_image example: ${JSON.stringify(r)}`);
+        if (await page.isHidden("#tab-canvas")) fail("stb_image example did not show the Canvas tab");
+
+        // The bouncing ball keeps running until Stop; its canvas has drawn pixels.
+        await example("Bouncing ball");
         await page.click("#btn-run");
-        await page.waitForFunction(
-            () => (document.getElementById("stdout-log")?.textContent || "").includes("[exit 42]"),
-            null,
-            { timeout: 15000 }
-        );
-        const hasMemvis = await page.locator('#memvis-root svg[data-wasmicc-memvis="1"]').count();
-        if (hasMemvis < 1) fail("PWA Lab did not render memvis SVG on Run");
-        if (pageErrors.length > 0) fail(`PWA Lab page errors: ${pageErrors.join("; ")}`);
-        console.log("  [platform] Offline PWA Lab + SW + Prefetch + Memvis (Chromium): PASSED");
+        await page.waitForSelector("#btn-stop:not([hidden])", { timeout: 15000 });
+        const drawn = await page.evaluate(() => {
+            const c = document.getElementById("canvas");
+            const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+            let dark = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 50 && d[i + 3] > 0) dark++;
+            return { w: c.width, h: c.height, dark };
+        });
+        if (drawn.w !== 320 || drawn.h !== 200 || drawn.dark < 100) fail(`bouncing ball canvas: ${JSON.stringify(drawn)}`);
+        await page.click("#btn-stop");
+        await page.waitForFunction(() => document.getElementById("output-status").textContent === "stopped");
+
+        // The WebGPU example either draws or reports that WebGPU is missing (headless CI has no GPU).
+        await example("A WebGPU triangle");
+        await page.click("#btn-run");
+        await page.waitForFunction(() => /WebGPU device ready|not available/.test(document.getElementById("output").textContent), null, { timeout: 20000 });
+        if (!(await page.isHidden("#btn-stop"))) await page.click("#btn-stop");
+        console.log("  [platform] examples: hello, stdin, structs, SIMD, stb_image, frame loop, WebGPU: PASSED");
+
+        // A compile error shows in Diagnostics and in the editor gutter.
+        await example("Hello world");
+        await page.fill("#editor textarea", "int main(void) {\n    return 0\n}\n");
+        r = await runAndWait();
+        if (!r.status.startsWith("compile failed")) fail(`syntax error not reported: ${JSON.stringify(r)}`);
+        if (!/Diagnostics \([1-9]/.test(await page.textContent("#tab-diags"))) fail("Diagnostics tab count did not update");
+        if ((await page.locator("#editor .marks span.error").count()) < 1) fail("no error marker in the gutter");
+        await page.click("#diags button");
+
+        // A program that never ends runs in a worker and can be stopped.
+        await page.fill("#editor textarea", "int main(void) {\n    for (;;) {}\n}\n");
+        await page.click("#btn-run");
+        await page.waitForSelector("#btn-stop:not([hidden])", { timeout: 15000 });
+        await page.click("#btn-stop");
+        await page.waitForFunction(() => document.getElementById("output-status").textContent === "stopped");
+
+        // -g shows the Memory tab.
+        await page.fill("#editor textarea", '#include <stdio.h>\nint main(void) {\n    puts("mem");\n    return 3;\n}\n');
+        await page.fill("#flags", "-std=c17 -g");
+        r = await runAndWait();
+        if (r.status !== "exited with code 3") fail(`-g run: ${JSON.stringify(r)}`);
+        if (await page.isHidden("#tab-memory")) fail("-g did not show the Memory tab");
+        await page.click("#tab-memory");
+        if (!(await page.textContent("#memory")).includes("stack pointer 0x")) fail("Memory tab has no stack pointer");
+        console.log("  [platform] diagnostics, Stop for endless loops, -g memory view: PASSED");
+
+        // Export as HTML: the downloaded file runs from disk.
+        await page.fill("#flags", "-std=c17");
+        await page.fill("#editor textarea", '#include <stdio.h>\nint main(void) {\n    char s[32];\n    if (fgets(s, sizeof s, stdin)) printf("got %s", s);\n    return 0;\n}\n');
+        await page.fill("#stdin", "exported\n");
+        await runAndWait();
+        const [download] = await Promise.all([page.waitForEvent("download"), page.click("#btn-export")]);
+        const exported = path.join(ROOT, "build", "test_out", "exported.html");
+        fs.mkdirSync(path.dirname(exported), { recursive: true });
+        await download.saveAs(exported);
+        const filePage = await context.newPage();
+        await filePage.goto(pathToFileURL(exported).href);
+        await filePage.waitForFunction(() => (document.getElementById("out")?.textContent || "").includes("got exported"), null, { timeout: 10000 });
+        await filePage.close();
+        console.log("  [platform] Export as HTML runs from disk with stdin: PASSED");
+
+        // Work offline, then reload with the network off and run.
+        await page.click("#btn-offline");
+        await page.waitForFunction(() => document.getElementById("btn-offline").textContent === "Offline ready", null, { timeout: 30000 });
+        await context.setOffline(true);
+        await page.reload({ waitUntil: "load" });
+        await page.waitForFunction(() => document.documentElement.dataset.ready === "1", null, { timeout: 20000 });
+        await example("A SIMD loop");
+        r = await runAndWait();
+        if (!r.out.includes("out[10] = 11.0")) fail(`offline SIMD run: ${JSON.stringify(r)}`);
+        await example("Decode an image (stb_image)");
+        r = await runAndWait();
+        if (!r.out.includes("decoded 16 x 12")) fail(`offline stb_image run: ${JSON.stringify(r)}`);
+        await context.setOffline(false);
+        console.log(`  [platform] playground offline under ${BASE} (service worker): PASSED`);
+
+        if (pageErrors.length > 0) fail(`page errors: ${pageErrors.join("; ")}`);
     } finally {
         await browser.close();
         server.close();
@@ -195,7 +255,6 @@ int main(void) { return 0; }
     console.log("platform tests: ALL PASSED");
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href ||
-    process.argv[1]?.endsWith("platform_tests.mjs")) {
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     await runPlatformTests();
 }

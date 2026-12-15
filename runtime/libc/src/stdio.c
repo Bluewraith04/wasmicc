@@ -14,6 +14,14 @@ __attribute__((import_module("env"), import_name("wasmicc_write_fd")))
 #endif
 int32_t wasmicc_write_fd(int32_t fd, const uint8_t *buf, uint32_t len);
 
+/* Reads up to len bytes of stdin from the host; returns the count, 0 at end of input. */
+#ifdef __WASMICC__
+WASMICC_IMPORT("env", "wasmicc_read_fd")
+#else
+__attribute__((import_module("env"), import_name("wasmicc_read_fd")))
+#endif
+int32_t wasmicc_read_fd(int32_t fd, uint8_t *buf, uint32_t len);
+
 #define MAX_VFILES 16
 
 typedef struct wasmicc_vfile {
@@ -43,7 +51,7 @@ struct _WASMICC_FILE {
 
 static wasmicc_vfile g_vfiles[MAX_VFILES];
 
-static FILE g_stdin_file  = { 0, -1, 1, 1, 0, 0, 1, 0, -1, 0u, {0}, 0u, 0, 1 };
+static FILE g_stdin_file  = { 0, -1, 1, 1, 0, 0, 0, 0, -1, 0u, {0}, 0u, 0, 1 };
 static FILE g_stdout_file = { 1, -1, 1, 0, 1, 0, 0, 0, -1, 0u, {0}, 0u, 1, 0 };
 static FILE g_stderr_file = { 2, -1, 1, 0, 1, 0, 0, 0, -1, 0u, {0}, 0u, 0, 1 };
 static FILE g_file_pool[FOPEN_MAX];
@@ -210,12 +218,36 @@ size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream)
     wasmicc_vfile *vf;
 
     if (stream == NULL || !stream->can_read || size == 0u || nmemb == 0u) return 0u;
+    total = size * nmemb;
     if (stream->vfile_idx < 0) {
-        stream->eof = 1;
-        return 0u;
+        /* stdin: buf holds bytes from the host, pos is the read offset into it. */
+        if (stream->eof) return 0u;
+        if (stream->unget_ch >= 0) {
+            dst[got++] = (uint8_t)stream->unget_ch;
+            stream->unget_ch = -1;
+        }
+        while (got < total) {
+            int32_t n;
+            if (stream->pos < stream->buf_len) {
+                avail = stream->buf_len - stream->pos;
+                if (avail > total - got) avail = total - got;
+                memcpy(dst + got, stream->buf + stream->pos, avail);
+                stream->pos += avail;
+                got += avail;
+                continue;
+            }
+            fflush(stdout); /* show any prompt before waiting for input */
+            n = wasmicc_read_fd(stream->fd, stream->buf, (uint32_t)sizeof(stream->buf));
+            if (n <= 0) {
+                stream->eof = 1;
+                break;
+            }
+            stream->buf_len = (size_t)n;
+            stream->pos = 0u;
+        }
+        return got / size;
     }
     vf = &g_vfiles[stream->vfile_idx];
-    total = size * nmemb;
     if (stream->unget_ch >= 0 && total > 0u) {
         dst[got++] = (uint8_t)stream->unget_ch;
         stream->unget_ch = -1;

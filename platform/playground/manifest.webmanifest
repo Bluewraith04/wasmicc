@@ -1,0 +1,11 @@
+{
+  "name": "wasmicc playground",
+  "short_name": "wasmicc",
+  "description": "Write C, compile it to WebAssembly and run it in the browser, offline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#0a0a0a",
+  "icons": []
+}

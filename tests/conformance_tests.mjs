@@ -412,7 +412,7 @@ export async function runConformanceTests({ WASMICC, OUT_DIR, FEATURES, fail }) 
             let memory = null;
             const { instance } = await WebAssembly.instantiate(fs.readFileSync(wPath), {
                 env: {
-                    wasmicc_write_fd: (_fd, ptr, len) => {
+                    wasmicc_read_fd: () => 0, wasmicc_write_fd: (_fd, ptr, len) => {
                         if (memory) {
                             stdout += Buffer.from(memory.buffer, ptr, len).toString("utf8");
                         }

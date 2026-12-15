@@ -51,8 +51,8 @@ node platform/host_abi/wasmicc_run.mjs hello.wasm
 
 (The output folder is `build/<platform>/<arch>/release`.)
 
-To try the in-browser editor (C only): `node scripts/serve_lab.mjs`, then open
-`http://127.0.0.1:8080/pwa/`.
+To try the docs site and the in-browser playground (C only): `node scripts/serve_site.mjs --build`,
+then open `http://127.0.0.1:8080/wasmicc/`.
 
 ## License
 

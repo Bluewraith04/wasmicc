@@ -19,7 +19,7 @@ function walkFiles(dir, exts, out = []) {
 
 export async function runGuardrailChecks({ fail }) {
     // 1. FR-NAME-03: Only 'wasmicc' (all lower) and 'WASMICC' (all upper)
-    const nameCheckDirs = ["core", "subprojects", "cli", "platform", "runtime", "scripts"];
+    const nameCheckDirs = ["core", "lang", "cli", "platform", "runtime", "scripts"];
     const nameFiles = [path.join(ROOT, "xmake.lua")];
     for (const d of nameCheckDirs) {
         walkFiles(path.join(ROOT, d), [".c", ".h", ".mjs", ".lua"], nameFiles);
@@ -36,9 +36,9 @@ export async function runGuardrailChecks({ fail }) {
         }
     }
 
-    // 2. CON-04: No <stdio.h> in core/, subprojects/, platform/embed/, runtime/env/
+    // 2. CON-04: No <stdio.h> in core/, lang/, platform/embed/, runtime/env/
     const noStdioFiles = [];
-    for (const d of ["core", "subprojects", "platform/embed", "runtime/env"]) {
+    for (const d of ["core", "lang", "platform/embed", "runtime/env"]) {
         walkFiles(path.join(ROOT, d), [".c", ".h"], noStdioFiles);
     }
     for (const f of noStdioFiles) {
@@ -48,14 +48,14 @@ export async function runGuardrailChecks({ fail }) {
         }
     }
 
-    // 3. FR-SEP-02 & FR-SEP-03: Zero C++ concepts/symbols in core/ and subprojects/c/
+    // 3. FR-SEP-02 & FR-SEP-03: Zero C++ concepts/symbols in core/ and lang/c/
     const cOnlyFiles = [];
-    for (const d of ["core", "subprojects/c"]) {
+    for (const d of ["core", "lang/c"]) {
         walkFiles(path.join(ROOT, d), [".c", ".h"], cOnlyFiles);
     }
     for (const f of cOnlyFiles) {
         const txt = fs.readFileSync(f, "utf8");
-        if (/#include\s*["<].*(subprojects\/cpp|cpp_frontend|cpp_parser|cpp_lower)/.test(txt)) {
+        if (/#include\s*["<].*(lang\/cpp|cpp_frontend|cpp_parser|cpp_lower)/.test(txt)) {
             fail(`FR-SEP-02: C++ header include in ${path.relative(ROOT, f)}`);
         }
         if (/\b(wasmicc_cpp_frontend|cpp_frontend)\b/.test(txt)) {

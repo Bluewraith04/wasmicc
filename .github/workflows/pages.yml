@@ -1,0 +1,76 @@
+name: Pages
+
+# Builds the docs site and the playground (build/site) and publishes them to GitHub Pages.
+# Run by hand from the Actions tab. Pages must be enabled for the repository with
+# "GitHub Actions" as the source (Settings > Pages); a private repository needs a paid plan.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ZIG_VERSION: 0.17.1
+      WASM_TOOLS_VERSION: 1.264.0
+      BINARYEN_VERSION: version_133
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install wasm-tools and Binaryen
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          gh release download "v$WASM_TOOLS_VERSION" -R bytecodealliance/wasm-tools -p "*-x86_64-linux.tar.gz"
+          gh release download "$BINARYEN_VERSION" -R WebAssembly/binaryen -p "*-x86_64-linux.tar.gz"
+          for f in *.tar.gz; do tar xzf "$f"; done
+          dirname "$(find "$PWD" -type f -name wasm-tools | head -1)" >> "$GITHUB_PATH"
+          dirname "$(find "$PWD" -type f -name wasm-opt | head -1)" >> "$GITHUB_PATH"
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build the compiler, the packs and the site
+        run: |
+          xmake f -c -p linux -a x86_64 -m release --toolchain=gcc -y
+          xmake -y
+          node scripts/build_packs.mjs
+          node scripts/build_site.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

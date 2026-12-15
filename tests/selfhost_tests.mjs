@@ -18,14 +18,14 @@ function collectCFiles(dir) {
 export async function runSelfhostTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
     const ROOT = process.cwd();
     const coreInc = path.join(ROOT, "core");
-    const cInc = path.join(ROOT, "subprojects", "c");
+    const cInc = path.join(ROOT, "lang", "c");
     const libcInc = path.join(ROOT, "runtime", "libc", "include");
     const outDir = path.join(OUT_DIR, "selfhost");
     fs.mkdirSync(outDir, { recursive: true });
 
     const sources = [
         ...collectCFiles(path.join(ROOT, "core")),
-        ...collectCFiles(path.join(ROOT, "subprojects", "c")),
+        ...collectCFiles(path.join(ROOT, "lang", "c")),
         ...collectCFiles(path.join(ROOT, "runtime", "libc", "src")),
         path.join(ROOT, "tests", "selfhost_entry.c"),
     ];
@@ -63,7 +63,7 @@ export async function runSelfhostTests({ WASMICC, OUT_DIR, FEATURES, fail }) {
     let mem = null;
     const { instance } = await WebAssembly.instantiate(stage1Bytes, {
         env: {
-            wasmicc_write_fd: (_fd, _ptr, len) => len,
+            wasmicc_read_fd: () => 0, wasmicc_write_fd: (_fd, _ptr, len) => len,
             wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
         },
     });

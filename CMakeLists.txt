@@ -28,7 +28,7 @@ set_target_properties(wasmicc PROPERTIES OUTPUT_NAME "wasmicc")
 set_target_properties(wasmicc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc wasmicc_core wasmicc_c)
 target_include_directories(wasmicc PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_compile_definitions(wasmicc PRIVATE
@@ -78,8 +78,8 @@ set_target_properties(wasmicc++ PROPERTIES OUTPUT_NAME "wasmicc++")
 set_target_properties(wasmicc++ PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc++ wasmicc_core wasmicc_cpp wasmicc_c)
 target_include_directories(wasmicc++ PRIVATE
-    subprojects/c
-    subprojects/cpp
+    lang/c
+    lang/cpp
     core
 )
 target_compile_definitions(wasmicc++ PRIVATE
@@ -130,11 +130,11 @@ set_target_properties(wasmicc_c PROPERTIES OUTPUT_NAME "wasmicc_c")
 set_target_properties(wasmicc_c PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_c wasmicc_core)
 target_include_directories(wasmicc_c PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_include_directories(wasmicc_c INTERFACE
-    subprojects/c
+    lang/c
 )
 target_compile_options(wasmicc_c PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-DNDEBUG>
@@ -170,11 +170,11 @@ target_link_libraries(wasmicc_c PRIVATE
 )
 # private sourcefiles from sourcebatch c.build for target wasmicc_c
 target_sources(wasmicc_c PRIVATE 
-    subprojects/c/c_frontend.c
-    subprojects/c/c_lex_tables.c
-    subprojects/c/c_lower.c
-    subprojects/c/c_parser.c
-    subprojects/c/c_type.c
+    lang/c/c_frontend.c
+    lang/c/c_lex_tables.c
+    lang/c/c_lower.c
+    lang/c/c_parser.c
+    lang/c/c_type.c
 )
 
 # target
@@ -183,7 +183,7 @@ set_target_properties(wasmicc_c_tests PROPERTIES OUTPUT_NAME "wasmicc_c_tests")
 set_target_properties(wasmicc_c_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_c_tests wasmicc_core wasmicc_c)
 target_include_directories(wasmicc_c_tests PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_compile_definitions(wasmicc_c_tests PRIVATE
@@ -290,11 +290,11 @@ set_target_properties(wasmicc_cpp PROPERTIES OUTPUT_NAME "wasmicc_cpp")
 set_target_properties(wasmicc_cpp PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_cpp wasmicc_core)
 target_include_directories(wasmicc_cpp PRIVATE
-    subprojects/cpp
+    lang/cpp
     core
 )
 target_include_directories(wasmicc_cpp INTERFACE
-    subprojects/cpp
+    lang/cpp
 )
 target_compile_options(wasmicc_cpp PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-DNDEBUG>
@@ -330,12 +330,12 @@ target_link_libraries(wasmicc_cpp PRIVATE
 )
 # private sourcefiles from sourcebatch c.build for target wasmicc_cpp
 target_sources(wasmicc_cpp PRIVATE 
-    subprojects/cpp/cpp_frontend.c
-    subprojects/cpp/cpp_headers.c
-    subprojects/cpp/cpp_lex_tables.c
-    subprojects/cpp/cpp_lower.c
-    subprojects/cpp/cpp_parser.c
-    subprojects/cpp/cpp_type.c
+    lang/cpp/cpp_frontend.c
+    lang/cpp/cpp_headers.c
+    lang/cpp/cpp_lex_tables.c
+    lang/cpp/cpp_lower.c
+    lang/cpp/cpp_parser.c
+    lang/cpp/cpp_type.c
 )
 
 # target
@@ -344,7 +344,7 @@ set_target_properties(wasmicc_fuzz PROPERTIES OUTPUT_NAME "wasmicc_fuzz")
 set_target_properties(wasmicc_fuzz PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_fuzz wasmicc_core wasmicc_c)
 target_include_directories(wasmicc_fuzz PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_compile_definitions(wasmicc_fuzz PRIVATE
@@ -394,7 +394,7 @@ set_target_properties(wasmicc_pp_tests PROPERTIES OUTPUT_NAME "wasmicc_pp_tests"
 set_target_properties(wasmicc_pp_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_pp_tests wasmicc_core wasmicc_c)
 target_include_directories(wasmicc_pp_tests PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_compile_definitions(wasmicc_pp_tests PRIVATE
@@ -444,7 +444,7 @@ set_target_properties(wasmicc_tests PROPERTIES OUTPUT_NAME "wasmicc_tests")
 set_target_properties(wasmicc_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(wasmicc_tests wasmicc_core wasmicc_c)
 target_include_directories(wasmicc_tests PRIVATE
-    subprojects/c
+    lang/c
     core
 )
 target_compile_definitions(wasmicc_tests PRIVATE

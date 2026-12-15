@@ -18,8 +18,15 @@ int64_t sys_wall_time_sec(void);
 WASMICC_IMPORT("wasmicc_sys", "sys_wall_time_ms")
 double sys_wall_time_ms(void);
 
+/* Registers a function the host calls once per display frame after main returns; 0 stops. */
 WASMICC_IMPORT("wasmicc_sys", "sys_set_frame_cb")
 void sys_set_frame_cb(int fn_idx);
+
+/* Calls fn(milliseconds since start) once per display frame; NULL stops. */
+static inline void sys_on_frame(void (*fn)(double))
+{
+    sys_set_frame_cb((int)(intptr_t)fn);
+}
 
 WASMICC_IMPORT("wasmicc_sys", "sys_kv_get")
 int sys_kv_get(const char *key, int key_len, void *val_out, int val_cap);

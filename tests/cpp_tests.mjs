@@ -6,7 +6,7 @@ import { CPP_CORPUS, CPP_NONGOAL_CORPUS } from "./cpp_corpus.mjs";
 /** Minimal libc host imports for modules that link libc. */
 const STUB_IMPORTS = {
     env: {
-        wasmicc_write_fd: (_fd, _ptr, len) => len,
+        wasmicc_read_fd: () => 0, wasmicc_write_fd: (_fd, _ptr, len) => len,
         wasmicc_exit: (code) => { throw new Error(`exit(${code})`); },
     },
 };
@@ -104,7 +104,7 @@ extern "C" int run() {
             "-fno-exceptions", "-fno-rtti", "-fno-sanitize=undefined",
             "-nostdlib", "-Wl,--no-entry", `-Wl,--export=${tc.entry}`,
             ...(needsLib && fs.existsSync(libcA)
-                ? ["-I", path.join(process.cwd(), "subprojects", "cpp", "headers"), "-I", path.join(process.cwd(), "runtime", "libc", "include"), zSrcPath, stlRtA, libcA]
+                ? ["-I", path.join(process.cwd(), "lang", "cpp", "headers"), "-I", path.join(process.cwd(), "runtime", "libc", "include"), zSrcPath, stlRtA, libcA]
                 : [zSrcPath]),
             "-o", zPath,
         ];

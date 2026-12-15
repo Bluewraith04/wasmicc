@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const ROOT = process.cwd();
-const HEADERS_DIR = path.join(ROOT, "subprojects", "cpp", "headers");
+const HEADERS_DIR = path.join(ROOT, "lang", "cpp", "headers");
 const OUT_MD = path.join(ROOT, "build", "dist", "cpp_limitations.md");
 const { CPP_FEATURES } = await import(pathToFileURL(path.join(ROOT, "tests", "feature_corpus_cpp.mjs")).href);
 
@@ -16,7 +16,7 @@ let md = `# \`wasmicc++\` C++ Support (experimental)\n\n`;
 md += `Generated from \`tests/feature_corpus_cpp.mjs\`. Each check compiles a program with \`wasmicc++\` and with \`zig c++\` `;
 md += `and compares the output (\`tests/feature_tests.mjs\`). "supported" means the outputs match; "limitation" means it is known not to work.\n\n`;
 md += `C++ support is experimental: ${count("supported")} supported, ${count("limitation")} limitations, `;
-md += `${count("reject")} must be rejected. ${headers.length} headers are embedded from \`subprojects/cpp/headers/\`.\n`;
+md += `${count("reject")} must be rejected. ${headers.length} headers are embedded from \`lang/cpp/headers/\`.\n`;
 
 const areas = [...new Set(CPP_FEATURES.map((t) => t.area))];
 for (const area of areas) {

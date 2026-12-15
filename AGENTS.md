@@ -11,6 +11,6 @@
 
 - **Naming**: Use only `wasmicc` (all lowercase) and `WASMICC` (all uppercase) across filenames, symbols, macros, comments, and build scripts.
 - **Language & Dependencies**: Write the compiler in plain C99 with zero third-party dependencies and zero compiler warnings (`-Wall -Wextra`).
-- **No OS Calls in Core or Frontends**: Do not include `<stdio.h>` or call operating-system or file-system APIs anywhere in `core/` or `subprojects/`. All file reads go through the host's virtual loader interface.
-- **C and C++ Separation**: Keep `core/` and `subprojects/c/` free of C++ concepts and symbols.
+- **No OS Calls in Core or Frontends**: Do not include `<stdio.h>` or call operating-system or file-system APIs anywhere in `core/` or `lang/`. All file reads go through the host's virtual loader interface.
+- **C and C++ Separation**: Keep `core/` and `lang/c/` free of C++ concepts and symbols.
 - **Build & Docs**: Build with `xmake` (`zigcc` toolchain on this machine). `docs/` is gitignored and holds the project specifications and status checklists.

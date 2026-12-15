@@ -413,7 +413,22 @@ export function wasmiccCreateHost(options = {}) {
         }, -1),
     };
 
+    // stdin: options.stdin is a string or bytes, read once from the start; empty means end of input.
+    const stdinBytes = typeof options.stdin === "string" ? encoder.encode(options.stdin)
+        : options.stdin ? new Uint8Array(options.stdin) : new Uint8Array(0);
+    let stdinPos = 0;
+
     const env = {
+        wasmicc_read_fd: safe((fd, ptr, len) => {
+            const ilen = len | 0;
+            if ((fd | 0) !== 0 || ilen < 0) return -1;
+            if (!checkRange(ptr >>> 0, ilen)) return -1;
+            const n = Math.min(ilen, stdinBytes.length - stdinPos);
+            if (n <= 0) return 0;
+            new Uint8Array(memory.buffer, ptr >>> 0, n).set(stdinBytes.subarray(stdinPos, stdinPos + n));
+            stdinPos += n;
+            return n;
+        }, -1),
         wasmicc_write_fd: safe((fd, ptr, len) => {
             const ilen = len | 0;
             if (ilen < 0) return -1;
@@ -479,6 +494,58 @@ export function runMain(instance) {
         if (err instanceof wasmicc_exit_signal) return err.status;
         throw err;
     }
+}
+
+/**
+ * Calls the frame callback registered with sys_on_frame() once per animation frame.
+ * Stops when the program clears it, calls exit(), or traps. Returns { stop, done }.
+ */
+export function startFrameLoop(instance, host, options = {}) {
+    const ex = instance.exports;
+    const table = ex.__indirect_function_table;
+    const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const requestFrame = options.requestFrame
+        || (typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f) => setTimeout(() => f(now()), 16));
+    const t0 = now();
+    let stopped = false, finish;
+    const done = new Promise((resolve) => { finish = resolve; });
+    const end = (result) => { if (!stopped) { stopped = true; finish(result); } };
+    const tick = () => {
+        if (stopped) return;
+        const idx = host.getFrameCallbackIndex();
+        const fn = idx > 0 && table ? table.get(idx) : null;
+        if (!fn) return end({ status: 0 });
+        try {
+            options.beforeFrame?.();
+            fn(now() - t0);
+            options.afterFrame?.();
+        } catch (err) {
+            if (err instanceof wasmicc_exit_signal) return end({ status: err.status });
+            return end({ status: -1, error: err });
+        }
+        requestFrame(tick);
+    };
+    requestFrame(tick);
+    return { stop: () => end({ status: 0, stopped: true }), done };
+}
+
+/** Feeds keyboard and pointer events on an element (usually the canvas) to wasm_input.h; returns a detach function. */
+export function wasmiccAttachInput(element, host) {
+    const pos = (e) => {
+        const r = element.getBoundingClientRect();
+        const sx = element.width && r.width ? element.width / r.width : 1;
+        const sy = element.height && r.height ? element.height / r.height : 1;
+        return [Math.round((e.clientX - r.left) * sx), Math.round((e.clientY - r.top) * sy)];
+    };
+    const handlers = {
+        keydown: (e) => { host.pushEvent(1, e.keyCode); if (e.keyCode === 32 || (e.keyCode >= 37 && e.keyCode <= 40)) e.preventDefault(); },
+        keyup: (e) => host.pushEvent(2, e.keyCode),
+        pointermove: (e) => { const [x, y] = pos(e); host.pushEvent(3, x, y); },
+        pointerdown: (e) => { const [x, y] = pos(e); host.pushEvent(3, x, y); host.pushEvent(4, e.button); element.focus?.(); },
+        pointerup: (e) => host.pushEvent(5, e.button),
+    };
+    for (const [name, fn] of Object.entries(handlers)) element.addEventListener(name, fn);
+    return () => { for (const [name, fn] of Object.entries(handlers)) element.removeEventListener(name, fn); };
 }
 
 export function createJsMemoryHelpers(memory, allocFn = null, freeFn = null) {

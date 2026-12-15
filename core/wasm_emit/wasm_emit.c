@@ -828,9 +828,9 @@ int wasmicc_wasm_emit(
         buf_section(&out, 3u, &sec);
     }
 
-    /* 4. Table section (funcref, slot 0 reserved for NULL) */
+    /* 4. Table section (funcref, slot 0 reserved for NULL); exported so hosts can call function pointers */
+    int need_table = (table_func_count > 0u);
     {
-        int need_table = (table_func_count > 0u);
         for (i = 0u; i < mod->func_count && !need_table; ++i) {
             const wasmicc_ir_func *fn = mod->funcs[i];
             size_t opi;
@@ -880,13 +880,18 @@ int wasmicc_wasm_emit(
     {
         wasmicc_byte_buf sec;
         buf_init(&sec, arena, 128u);
-        buf_uleb128(&sec, (uint32_t)(2u + num_exports));
+        buf_uleb128(&sec, (uint32_t)(2u + (need_table ? 1u : 0u) + num_exports));
         buf_str(&sec, "memory");
         buf_u8(&sec, 0x02u);
         buf_uleb128(&sec, 0u);
         buf_str(&sec, "__stack_pointer");
         buf_u8(&sec, 0x03u);
         buf_uleb128(&sec, 0u);
+        if (need_table) {
+            buf_str(&sec, "__indirect_function_table");
+            buf_u8(&sec, 0x01u);
+            buf_uleb128(&sec, 0u);
+        }
         for (i = 0u; i < mod->func_count; ++i) {
             const wasmicc_ir_func *fn = mod->funcs[i];
             if (!fn->is_import && fn->export_name != NULL) {

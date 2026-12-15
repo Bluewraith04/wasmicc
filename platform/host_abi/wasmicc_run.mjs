@@ -70,7 +70,10 @@ async function main() {
         process.exit(1);
     }
 
+    // Programs that read stdin get all of it up front (until end of input), so a terminal needs Ctrl+D.
+    const readsStdin = WebAssembly.Module.imports(mod).some((i) => i.module === "env" && i.name === "wasmicc_read_fd");
     const host = wasmiccCreateHost({
+        stdin: readsStdin ? fs.readFileSync(0) : undefined,
         kvStore: loadDiskKv(kvPath),
         onStdout: (s) => process.stdout.write(s),
         onStderr: (s) => process.stderr.write(s),
