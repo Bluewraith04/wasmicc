@@ -14,10 +14,48 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    name: Windows build and tests
-    runs-on: windows-latest
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native compiler: zig cc on Windows, GCC on Linux, Apple Clang on macOS.
+          - name: Windows (zig cc)
+            os: windows-latest
+            plat: windows
+            arch: x64
+            exe: .exe
+            xmake_toolchain: --toolchain=zigcc
+            cmake_flags: ""
+            wasm_tools_asset: x86_64-windows.zip
+            binaryen_asset: x86_64-windows.tar.gz
+            playwright_cache: ~/AppData/Local/ms-playwright
+            playwright_install: npx playwright install chromium
+          - name: Linux (GCC)
+            os: ubuntu-latest
+            plat: linux
+            arch: x86_64
+            exe: ""
+            xmake_toolchain: --toolchain=gcc
+            cmake_flags: -DCMAKE_C_FLAGS=-Werror
+            wasm_tools_asset: x86_64-linux.tar.gz
+            binaryen_asset: x86_64-linux.tar.gz
+            playwright_cache: ~/.cache/ms-playwright
+            playwright_install: npx playwright install --with-deps chromium
+          - name: macOS (Apple Clang)
+            os: macos-latest
+            plat: macosx
+            arch: arm64
+            exe: ""
+            xmake_toolchain: ""
+            cmake_flags: -DCMAKE_C_FLAGS=-Werror
+            wasm_tools_asset: aarch64-macos.tar.gz
+            binaryen_asset: arm64-macos.tar.gz
+            playwright_cache: ~/Library/Caches/ms-playwright
+            playwright_install: npx playwright install chromium
     env:
       ZIG_VERSION: 0.17.1
       WASM_TOOLS_VERSION: 1.264.0
@@ -51,25 +89,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/tools
-          key: tools-${{ runner.os }}-wasm-tools-${{ env.WASM_TOOLS_VERSION }}-binaryen-${{ env.BINARYEN_VERSION }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-wasm-tools-${{ env.WASM_TOOLS_VERSION }}-binaryen-${{ env.BINARYEN_VERSION }}
 
       - name: Download wasm-tools and Binaryen
         if: steps.tools-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
           cd "$RUNNER_TEMP/tools"
-          gh release download "v$WASM_TOOLS_VERSION" -R bytecodealliance/wasm-tools -p "*x86_64-windows.zip"
-          7z x -y wasm-tools-*.zip > /dev/null
-          gh release download "$BINARYEN_VERSION" -R WebAssembly/binaryen -p "*x86_64-windows.tar.gz"
-          tar xzf binaryen-*.tar.gz
+          gh release download "v$WASM_TOOLS_VERSION" -R bytecodealliance/wasm-tools -p "*-${{ matrix.wasm_tools_asset }}"
+          gh release download "$BINARYEN_VERSION" -R WebAssembly/binaryen -p "*-${{ matrix.binaryen_asset }}"
+          for f in *.zip; do [ -e "$f" ] && 7z x -y "$f" > /dev/null; done
+          for f in *.tar.gz; do tar xzf "$f"; done
 
       - name: Add wasm-tools and Binaryen to PATH
         run: |
           cd "$RUNNER_TEMP/tools"
-          wt="$(dirname "$(find . -name wasm-tools.exe | head -1)")"
-          wo="$(dirname "$(find . -name wasm-opt.exe | head -1)")"
-          cygpath -w "$PWD/$wt" >> "$GITHUB_PATH"
-          cygpath -w "$PWD/$wo" >> "$GITHUB_PATH"
+          wt="$(dirname "$(find . -type f -name 'wasm-tools${{ matrix.exe }}' | head -1)")"
+          wo="$(dirname "$(find . -type f -name 'wasm-opt${{ matrix.exe }}' | head -1)")"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cygpath -w "$PWD/$wt" >> "$GITHUB_PATH"
+            cygpath -w "$PWD/$wo" >> "$GITHUB_PATH"
+          else
+            echo "$PWD/$wt" >> "$GITHUB_PATH"
+            echo "$PWD/$wo" >> "$GITHUB_PATH"
+          fi
 
       - name: Tool versions
         run: |
@@ -79,6 +122,7 @@ jobs:
           wasm-tools --version
           wasm-opt --version
           cargo --version
+          cmake --version | head -1
 
       - name: Cache c-testsuite
         id: ctest-cache
@@ -96,18 +140,18 @@ jobs:
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
-          path: ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('tests/browser_deps/package-lock.json') }}
+          path: ${{ matrix.playwright_cache }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/browser_deps/package-lock.json') }}
 
       - name: Install Playwright
         working-directory: tests/browser_deps
         run: |
           npm ci --no-audit --no-fund
-          npx playwright install chromium
+          ${{ matrix.playwright_install }}
 
       - name: Build native compilers (warnings are errors)
         run: |
-          xmake f -c -p windows -a x64 -m release --toolchain=zigcc --cflags=-Werror -y
+          xmake f -c -p ${{ matrix.plat }} -a ${{ matrix.arch }} -m release ${{ matrix.xmake_toolchain }} --cflags=-Werror -y
           xmake -r -y
 
       - name: Guardrails
@@ -125,21 +169,21 @@ jobs:
       - name: Browser tests (embed in Chromium)
         run: node --no-warnings tests/browser_tests.mjs
 
-      - name: CMake build with MSVC
+      - name: CMake build
         run: |
-          cmake -S . -B build/cmake
+          cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_flags }}
           cmake --build build/cmake --config Release --target wasmicc wasmicc++
 
       - name: Upload build output
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wasmicc-windows-x64
+          name: wasmicc-${{ matrix.plat }}-${{ matrix.arch }}
           if-no-files-found: ignore
           retention-days: 14
           path: |
-            build/windows/x64/release/wasmicc.exe
-            build/windows/x64/release/wasmicc++.exe
+            build/${{ matrix.plat }}/${{ matrix.arch }}/release/wasmicc${{ matrix.exe }}
+            build/${{ matrix.plat }}/${{ matrix.arch }}/release/wasmicc++${{ matrix.exe }}
             build/dist/wasmicc.wasm
             build/dist/packs/
             build/dist/sysroot/
