@@ -54,21 +54,41 @@ export class wasmicc_vfs {
         await walk(this.rootDir, "");
     }
 
+    /** Runs fn after every earlier disk operation on key, so OPFS never has two writers on one file. */
+    queue(key, fn) {
+        this.ops ||= new Map();
+        const next = (this.ops.get(key) || Promise.resolve()).then(fn).catch(() => { /* disk errors keep the memory copy */ });
+        this.ops.set(key, next);
+        return next;
+    }
+
+    /** Opens the OPFS folder holding key, creating folders when create is true. */
+    async dirFor(key, create) {
+        const parts = key.split("/");
+        let dir = this.rootDir;
+        for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i], { create });
+        return { dir, name: parts[parts.length - 1] };
+    }
+
     async writeFile(relPath, content) {
         const key = this.normalize(relPath);
         if (!key) throw new Error("empty path");
         const text = typeof content === "string" ? content : new TextDecoder().decode(content);
         this.files.set(key, text);
         if (this.rootDir) {
-            const parts = key.split("/");
-            let dir = this.rootDir;
-            for (let i = 0; i < parts.length - 1; i++) {
-                dir = await dir.getDirectoryHandle(parts[i], { create: true });
+            // Rapid edits queue up; each queued write saves whatever the file holds by then.
+            this.dirty ||= new Set();
+            if (!this.dirty.has(key)) {
+                this.dirty.add(key);
+                await this.queue(key, async () => {
+                    this.dirty.delete(key);
+                    if (!this.files.has(key)) return;
+                    const { dir, name } = await this.dirFor(key, true);
+                    const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+                    await writable.write(this.files.get(key));
+                    await writable.close();
+                });
             }
-            const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
-            const writable = await fh.createWritable();
-            await writable.write(text);
-            await writable.close();
         }
         return key;
     }
@@ -82,16 +102,11 @@ export class wasmicc_vfs {
         const key = this.normalize(relPath);
         this.files.delete(key);
         if (this.rootDir) {
-            const parts = key.split("/");
-            let dir = this.rootDir;
-            try {
-                for (let i = 0; i < parts.length - 1; i++) {
-                    dir = await dir.getDirectoryHandle(parts[i], { create: false });
-                }
-                await dir.removeEntry(parts[parts.length - 1]);
-            } catch (_) {
-                // Ignore if already absent
-            }
+            await this.queue(key, async () => {
+                if (this.files.has(key)) return; // written again since
+                const { dir, name } = await this.dirFor(key, false);
+                await dir.removeEntry(name);
+            });
         }
     }
 
@@ -106,6 +121,26 @@ export class wasmicc_vfs {
             out[`${prefix}/${k}`] = v;
         }
         return out;
+    }
+
+    /** Moves a file, or every file under a folder, from one path to another. Returns [[old, new], ...]. */
+    async rename(from, to) {
+        const src = this.normalize(from), dst = this.normalize(to);
+        if (!src || !dst || src === dst) return [];
+        const moves = [];
+        for (const name of this.listFiles()) {
+            if (name === src) moves.push([name, dst]);
+            else if (name.startsWith(src + "/")) moves.push([name, dst + name.slice(src.length)]);
+        }
+        for (const [a, b] of moves) {
+            if (this.files.has(b)) throw new Error(`${b} already exists`);
+        }
+        for (const [a, b] of moves) {
+            const text = this.files.get(a);
+            await this.deleteFile(a);
+            await this.writeFile(b, text);
+        }
+        return moves;
     }
 
     /** Removes every file. */

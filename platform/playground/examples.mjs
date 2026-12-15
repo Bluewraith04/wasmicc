@@ -1,5 +1,5 @@
-// The playground's example programs. Each one is a small project: its files, the flags it needs,
-// and optional stdin. Files listed in `fetch` are loaded from the site when the example opens.
+// The playground's example programs. Each one is a small project: its files and the flags it needs.
+// Files listed in `fetch` are loaded from the site when the example opens.
 
 const HELLO = String.raw`#include <stdio.h>
 
@@ -12,7 +12,7 @@ int main(void) {
 const INPUT = String.raw`#include <stdio.h>
 #include <string.h>
 
-/* Type into the stdin box under the output, then press Run. */
+/* Press Run, then answer in the Output panel: type a line and press Enter. */
 int main(void) {
     char name[64];
     printf("What is your name? ");
@@ -87,6 +87,66 @@ int main(void) {
         list = next;
     }
     return 0;
+}
+`;
+
+// A project split into modules and folders: each .c file is compiled, then linked together.
+const MODULES_MAIN = String.raw`#include <stdio.h>
+#include "geom/vec.h"      /* paths are relative to the project folder... */
+#include "util/stats.h"
+
+int main(void) {
+    vec2 pts[] = { { 0, 0 }, { 3, 4 }, { 6, 0 }, { 3, -4 } };
+    int n = sizeof pts / sizeof pts[0];
+    double lens[4];
+    for (int i = 0; i < n; i++) {
+        lens[i] = vec2_dist(pts[i], pts[(i + 1) % n]);
+        printf("side %d: %.1f\n", i + 1, lens[i]);
+    }
+    printf("perimeter %.1f, longest side %.1f\n", sum(lens, n), max_of(lens, n));
+    return 0;
+}
+`;
+
+const MODULES_VEC_H = String.raw`#ifndef VEC_H
+#define VEC_H
+
+typedef struct { double x, y; } vec2;
+
+double vec2_dist(vec2 a, vec2 b);
+
+#endif
+`;
+
+const MODULES_VEC_C = String.raw`#include <math.h>
+#include "vec.h"           /* ...or to the file doing the including */
+
+double vec2_dist(vec2 a, vec2 b) {
+    return sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
+}
+`;
+
+const MODULES_STATS_H = String.raw`#ifndef STATS_H
+#define STATS_H
+
+double sum(const double *v, int n);
+double max_of(const double *v, int n);
+
+#endif
+`;
+
+const MODULES_STATS_C = String.raw`#include "stats.h"
+
+double sum(const double *v, int n) {
+    double s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    return s;
+}
+
+double max_of(const double *v, int n) {
+    double m = v[0];
+    for (int i = 1; i < n; i++) if (v[i] > m) m = v[i];
+    return m;
 }
 `;
 
@@ -322,8 +382,12 @@ int main(void) {
 /** The examples, in the order the Examples list shows them. */
 export const EXAMPLES = [
     { id: "hello", title: "Hello world", flags: "-std=c17", files: { "main.c": HELLO } },
-    { id: "input", title: "Reading input", flags: "-std=c17", stdin: "Ada\n3 4\n", files: { "main.c": INPUT } },
+    { id: "input", title: "Reading input", flags: "-std=c17", files: { "main.c": INPUT } },
     { id: "structs", title: "Structs and pointers", flags: "-std=c17", files: { "main.c": STRUCTS } },
+    {
+        id: "modules", title: "Modules and folders", flags: "-std=c17",
+        files: { "main.c": MODULES_MAIN, "geom/vec.h": MODULES_VEC_H, "geom/vec.c": MODULES_VEC_C, "util/stats.h": MODULES_STATS_H, "util/stats.c": MODULES_STATS_C },
+    },
     { id: "ball", title: "Bouncing ball", flags: "-std=c17", files: { "main.c": BALL } },
     {
         id: "stb", title: "Decode an image (stb_image)", flags: "-std=c17",

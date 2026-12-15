@@ -417,15 +417,28 @@ export function wasmiccCreateHost(options = {}) {
     };
 
     // stdin: options.stdin is a string or bytes, read once from the start; empty means end of input.
-    const stdinBytes = typeof options.stdin === "string" ? encoder.encode(options.stdin)
+    // It can also be a function (maxBytes) => string | bytes | null, called synchronously whenever the
+    // program needs more input (for interactive input); null or empty means end of input.
+    const stdinFn = typeof options.stdin === "function" ? options.stdin : null;
+    let stdinBytes = stdinFn ? new Uint8Array(0) : typeof options.stdin === "string" ? encoder.encode(options.stdin)
         : options.stdin ? new Uint8Array(options.stdin) : new Uint8Array(0);
     let stdinPos = 0;
+    let stdinEof = false;
+    const refillStdin = (max) => {
+        if (!stdinFn || stdinEof || stdinPos < stdinBytes.length) return;
+        const more = stdinFn(max);
+        const bytes = typeof more === "string" ? encoder.encode(more) : more ? new Uint8Array(more) : new Uint8Array(0);
+        if (bytes.length === 0) stdinEof = true;
+        stdinBytes = bytes;
+        stdinPos = 0;
+    };
 
     const env = {
         wasmicc_read_fd: safe((fd, ptr, len) => {
             const ilen = len | 0;
             if ((fd | 0) !== 0 || ilen < 0) return -1;
             if (!checkRange(ptr >>> 0, ilen)) return -1;
+            refillStdin(ilen);
             const n = Math.min(ilen, stdinBytes.length - stdinPos);
             if (n <= 0) return 0;
             new Uint8Array(memory.buffer, ptr >>> 0, n).set(stdinBytes.subarray(stdinPos, stdinPos + n));

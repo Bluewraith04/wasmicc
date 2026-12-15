@@ -13,13 +13,15 @@
 </head>
 <body class="pg">
   <header class="pg-top">
+    <button id="btn-files" type="button" class="pg-btn pg-icon" aria-label="Show or hide the file panel" aria-pressed="true" title="Show or hide the file panel (Ctrl+B)">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
+    </button>
     <a class="logo" href="../index.html">wasmicc<span>_</span></a>
     <a class="pg-docs" href="../index.html">Docs</a>
     <div class="pg-sep" aria-hidden="true"></div>
     <input id="flags" type="text" aria-label="Compiler flags" spellcheck="false" autocomplete="off" value="-std=c17"
            title="Compiler flags. -O levels are accepted but do nothing. Add -g for safety checks and the memory view.">
     <div class="pg-grow"></div>
-    <button id="btn-export" type="button" class="pg-btn">Export as HTML</button>
     <button type="button" class="pg-btn pg-icon" data-theme-toggle aria-label="Switch theme">
       <svg class="theme-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7L13 13M13 3l-1.3 1.3M4.3 11.7L3 13"/></svg>
       <svg class="theme-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13.5 10.2A5.8 5.8 0 0 1 5.8 2.5a5.8 5.8 0 1 0 7.7 7.7z"/></svg>
@@ -34,13 +36,25 @@
       <div class="pg-files-head">
         <span>Files</span>
         <span class="pg-files-actions">
-          <button id="btn-open-dir" type="button" class="pg-ghost" aria-label="Open folder" title="Open a local folder as a project (Chromium only)">
+          <button id="btn-new-file" type="button" class="pg-ghost" aria-label="New file" title="New file">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M9 1.5H3.5v13h9V5z"/><path d="M9 1.5V5h3.5M8 7.5v4.5M5.75 9.75h4.5"/></svg>
+          </button>
+          <button id="btn-new-folder" type="button" class="pg-ghost" aria-label="New folder" title="New folder">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 3.5v9.5h13V5.5H7.5L6 3.5z"/><path d="M8 7.25v4M6 9.25h4"/></svg>
+          </button>
+          <button id="btn-import" type="button" class="pg-ghost" aria-label="Import files or a .zip" title="Import files or a .zip project (you can also drop them here)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 10.5V2M4.75 5.25L8 2l3.25 3.25M2 10v4h12v-4"/></svg>
+          </button>
+          <button id="btn-download" type="button" class="pg-ghost" aria-label="Download the project as a .zip" title="Download the project as a .zip">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2v8.5M4.75 7.25L8 10.5l3.25-3.25M2 10v4h12v-4"/></svg>
+          </button>
+          <button id="btn-open-dir" type="button" class="pg-ghost" aria-label="Open a local folder" title="Open a local folder as the project (Chromium only)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8h13v-6.5H7.5L6 4.5z"/></svg>
           </button>
-          <button id="btn-new-file" type="button" class="pg-ghost pg-plus" aria-label="New file" title="New .c or .h file">+</button>
         </span>
       </div>
-      <div id="file-list" class="pg-list"></div>
+      <div id="file-list" class="pg-list pg-tree" role="tree" aria-label="Project files"></div>
+      <input id="import-input" type="file" multiple hidden>
       <div class="pg-grow"></div>
       <div class="pg-examples">
         <div id="examples-list" class="pg-list pg-examples-list"></div>
@@ -50,9 +64,14 @@
       </div>
     </nav>
 
+    <div id="work" class="pg-work">
     <section class="pg-editor" aria-label="Editor">
+      <div id="editor-tabs" class="pg-etabs" role="tablist" aria-label="Open files"></div>
       <div id="editor" class="editor"></div>
+      <p id="editor-empty" class="pg-editor-empty" hidden>No file open. Pick one from the file list, or make one with the new-file button.</p>
     </section>
+
+    <div id="splitter" class="pg-splitter" role="separator" aria-label="Resize the output panel" tabindex="0"></div>
 
     <section class="pg-results" aria-label="Results">
       <div class="pg-tabs-bar">
@@ -65,10 +84,16 @@
         <div class="pg-grow"></div>
         <button id="btn-stop" type="button" class="pg-small" hidden>Stop</button>
         <button id="btn-hot" type="button" class="pg-small" aria-pressed="false" title="Recompile and rerun after every edit">Hot reload: off</button>
+        <button id="btn-layout" type="button" class="pg-ghost" aria-label="Move the output below the editor" title="Output beside or below the editor">
+          <svg class="lay-side" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 9.5h13"/></svg>
+          <svg class="lay-bottom" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M9.5 2.5v11"/></svg>
+        </button>
       </div>
       <div class="pg-panels">
-        <div id="panel-output" class="pg-panel" role="tabpanel" aria-labelledby="tab-output">
-          <pre id="output" class="pg-output"></pre>
+        <!-- The terminal: program output, with what you type echoed inline. Input is sent a line at a
+             time (Enter); Ctrl+D ends input; Ctrl+C stops the program. -->
+        <div id="panel-output" class="pg-panel pg-term-panel" role="tabpanel" aria-labelledby="tab-output">
+          <div id="terminal" class="pg-term"><span id="output" class="pg-output"></span><span id="term-input" class="pg-term-input" contenteditable="plaintext-only" spellcheck="false" autocapitalize="off" role="textbox" aria-label="Program input" hidden></span></div>
           <div id="output-status" class="pg-output-status"></div>
         </div>
         <div id="panel-diags" class="pg-panel" role="tabpanel" aria-labelledby="tab-diags" hidden>
@@ -83,11 +108,8 @@
           <div id="memory"></div>
         </div>
       </div>
-      <div class="pg-stdin">
-        <label for="stdin">stdin</label>
-        <textarea id="stdin" rows="2" placeholder="Input passed to your program" spellcheck="false"></textarea>
-      </div>
     </section>
+    </div>
   </div>
 
   <footer class="pg-status" aria-live="polite">

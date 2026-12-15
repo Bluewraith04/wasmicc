@@ -1,10 +1,11 @@
 // Runs a compiled program off the main thread, so the page stays responsive and Stop works even
 // when the program never returns. Programs that draw get the page's canvas as an OffscreenCanvas.
 //
-// Messages in:  { type: "run", wasm, stdin, wantMemory, canvas }   canvas is an OffscreenCanvas or null
+// Messages in:  { type: "run", wasm, stdinUrl, runId, wantMemory, canvas }   canvas: an OffscreenCanvas or null
 //               { type: "input", args }                            a keyboard/pointer event for wasm_input.h
 //               { type: "stop" }                                   ends a frame loop
-// Messages out: stdout, stderr, resize { w, h }, frames (a frame loop started),
+// Messages out: stdout, stderr, stdin-wait (the program is waiting for a line), resize { w, h },
+//               frames (a frame loop started),
 //               exit { status, stopped?, ms, memory?, sp? }, trap { message, ms, memory?, sp? }
 import { wasmiccCreateHost, runMain, startFrameLoop } from "../wasmicc/wasmicc_host.mjs";
 
@@ -19,7 +20,7 @@ self.onmessage = ({ data }) => {
     else if (data.type === "stop") loop?.stop();
 };
 
-async function run({ wasm, stdin, wantMemory, canvas }) {
+async function run({ wasm, stdinUrl, runId, wantMemory, canvas }) {
     let sent = 0;
     const forward = (stream) => (text) => {
         if (sent > OUTPUT_LIMIT) return;
@@ -35,7 +36,7 @@ async function run({ wasm, stdin, wantMemory, canvas }) {
         // wasmicc: the host provides the imports a program uses: stdout, stdin, clocks, storage,
         // the 2D canvas of wasm_gfx.h and keyboard/pointer input.
         host = wasmiccCreateHost({
-            stdin,
+            stdin: interactiveStdin(stdinUrl, runId),
             canvas: imports.has("wasmicc_gfx") ? canvas : null,
             onStdout: forward("stdout"),
             onStderr: forward("stderr"),
@@ -82,6 +83,32 @@ async function run({ wasm, stdin, wantMemory, canvas }) {
     } catch (err) {
         self.postMessage({ type: "trap", message: String(err?.message || err), ms: performance.now() - t0, ...snapshot(instance, wantMemory) });
     }
+}
+
+/**
+ * stdin for wasmiccCreateHost: blocks until the user types a line in the terminal. The worker cannot
+ * receive messages while the program runs, so it makes a synchronous request that the service worker
+ * (sw.js) holds open until the page sends it the line. Returns null (end of input) on Ctrl+D, or when
+ * there is no service worker to ask.
+ */
+function interactiveStdin(stdinUrl, runId) {
+    let n = 0;
+    return () => {
+        if (!stdinUrl) {
+            if (n++ === 0) self.postMessage({ type: "stdin-none" });
+            return null;
+        }
+        for (let attempt = 0; attempt < 20; attempt++) {
+            self.postMessage({ type: "stdin-wait" });
+            const xhr = new XMLHttpRequest();
+            xhr.open("GET", `${stdinUrl}?run=${encodeURIComponent(runId)}&n=${n++}`, false);
+            xhr.responseType = "arraybuffer";
+            try { xhr.send(); } catch { continue; } // the service worker restarted: ask again
+            if (xhr.status === 200) return new Uint8Array(xhr.response);
+            if (xhr.status !== 0) return null; // 204: end of input; anything else: no service worker
+        }
+        return null;
+    };
 }
 
 /** Copies memory and the stack pointer for the Memory tab. */

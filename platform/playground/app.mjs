@@ -10,25 +10,28 @@
 //
 // All URLs are relative to this file, so the site works at a domain root or under a sub-path
 // (for example https://<user>.github.io/wasmicc/playground/).
-import { wasmiccCreateCompiler, exportStandaloneHtml } from "../wasmicc/wasmicc_embed.mjs";
+import { wasmiccCreateCompiler } from "../wasmicc/wasmicc_embed.mjs";
 import { wasmiccAttachInput } from "../wasmicc/wasmicc_host.mjs";
 import { wasmicc_vfs } from "./vfs.mjs";
 import { createEditor } from "./editor.mjs";
+import { createFilesUi } from "./files.mjs";
 import { EXAMPLES } from "./examples.mjs";
 import { renderMemoryView } from "./memview.mjs";
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = "wasmicc-playground";
-const SOURCE_RE = /\.(c|h)$/;
-const CPP_RE = /\.(cpp|cc|cxx|C|hpp|hh|hxx)$/;
 
 // ---------------------------------------------------------------------------------------------
 // Settings kept between visits (the files themselves are kept by the vfs).
 
 const settings = Object.assign(
-    { flags: "-std=c17", stdin: "", example: "hello", active: "main.c", examplesOpen: true, hot: false, pristine: "", offline: false },
+    {
+        flags: "-std=c17", example: "hello", active: "main.c", examplesOpen: true, hot: false, pristine: "", offline: false,
+        layout: "side", split: 0.4, filesOpen: true,
+    },
     (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })(),
 );
+delete settings.stdin; // the old stdin box, replaced by typing into the terminal
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* storage blocked */ } };
 
 /** A short hash of the project files, to tell whether the user changed an example. */
@@ -111,6 +114,14 @@ async function runProgram(wasmBytes, out) {
         detachInput = wasmiccAttachInput(canvas, { pushEvent: (...args) => worker.postMessage({ type: "input", args }) }, { size: () => size });
     }
 
+    // Interactive stdin: lines typed in the terminal go to the service worker, which answers the
+    // worker's blocking request for input (see sw.js and runner.worker.mjs). Without a service
+    // worker (the first moments of a first visit, or a browser that blocks them) input is empty.
+    const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const sw = navigator.serviceWorker?.controller || null;
+    const stdinUrl = sw ? new URL("__stdin", location.href).href : null;
+    const sendStdin = (msg) => sw?.postMessage({ type: "STDIN", run: runId, ...msg });
+
     return new Promise((resolve) => {
         let finished = false, killTimer = 0;
         const finish = (result) => {
@@ -119,25 +130,31 @@ async function runProgram(wasmBytes, out) {
             clearTimeout(killTimer);
             worker.terminate();
             detachInput();
+            out.inputDone();
+            sendStdin({ end: true });
             stopCurrent = () => {};
             resolve(result);
         };
         // Stop asks the worker to end its frame loop, which keeps the memory for the Memory tab.
-        // A program busy inside main cannot answer, so the worker is ended after a short wait.
+        // A program busy inside main (or waiting for input) cannot answer, so the worker is ended
+        // after a short wait.
         stopCurrent = () => {
             worker.postMessage({ type: "stop" });
             if (!killTimer) killTimer = setTimeout(() => finish({ status: null, stopped: true }), 300);
         };
         out.running(stopCurrent);
+        out.inputStart({ send: (text) => sendStdin({ text }), eof: () => sendStdin({ eof: true }), stop: () => stopCurrent() });
         worker.onmessage = ({ data }) => {
             if (data.type === "stdout" || data.type === "stderr") out.write(data.text, data.type);
+            else if (data.type === "stdin-wait") out.waiting(focusInput);
+            else if (data.type === "stdin-none") out.noInput();
             else if (data.type === "resize") size = [data.w, data.h];
             else if (data.type === "exit") finish({ status: data.status, stopped: data.stopped, ms: data.ms, memory: data.memory, sp: data.sp });
             else if (data.type === "trap") finish({ status: null, trap: data.message, ms: data.ms, memory: data.memory, sp: data.sp });
         };
         worker.onerror = (e) => finish({ status: null, trap: e.message || "the runner failed to start" });
-        // wasmicc: the program's stdin is the text of the stdin box, read from the start.
-        worker.postMessage({ type: "run", wasm: wasmBytes, stdin: settings.stdin, wantMemory, canvas: offscreen },
+        // wasmicc: the program reads stdin through the host's stdin callback (in the worker).
+        worker.postMessage({ type: "run", wasm: wasmBytes, stdinUrl, runId, wantMemory, canvas: offscreen },
             offscreen ? [offscreen] : []);
     });
 }
@@ -147,54 +164,26 @@ async function runProgram(wasmBytes, out) {
 // The page: editor, files, examples, tabs, output and the status bar.
 
 const editor = createEditor($("editor"), {
-    onChange: (text) => {
-        vfs.writeFile(settings.active, text);
+    onChange: (path, text) => {
+        vfs.writeFile(path, text);
         scheduleHotReload();
     },
-    onMarkerClick: (line) => {
-        const d = lastDiags.find((x) => x.file === settings.active && x.line === line);
-        if (d) selectTab("diags");
-    },
+    onRun: () => run(),
 });
 
-const langOf = (name) => (SOURCE_RE.test(name) ? "c" : "text");
+/** The name for a downloaded project: the example's id while it is unchanged, else "project". */
+const projectName = () => (settings.example && !isDirty() ? `wasmicc-${settings.example}` : "wasmicc-project");
 
-function openFile(name) {
-    settings.active = name;
-    saveSettings();
-    editor.setValue(vfs.readFile(name) ?? "", langOf(name));
-    editor.setMarkers(markersFor(name));
-    renderFiles();
-}
-
-function renderFiles() {
-    const list = $("file-list");
-    list.replaceChildren(...vfs.listFiles().map((name) => {
-        const item = document.createElement("div");
-        item.className = "item file" + (name === settings.active ? " active" : "");
-        const open = document.createElement("button");
-        open.type = "button";
-        open.textContent = name;
-        open.title = name;
-        open.onclick = () => openFile(name);
-        item.append(open);
-        if (vfs.listFiles().length > 1) {
-            const del = document.createElement("button");
-            del.type = "button";
-            del.className = "del";
-            del.textContent = "×";
-            del.setAttribute("aria-label", `Delete ${name}`);
-            del.onclick = async () => {
-                if (!confirm(`Delete ${name}?`)) return;
-                await vfs.deleteFile(name);
-                if (settings.active === name) settings.active = vfs.listFiles().find((f) => f.endsWith(".c")) || vfs.listFiles()[0];
-                openFile(settings.active);
-            };
-            item.append(del);
-        }
-        return item;
-    }));
-}
+const files = createFilesUi({
+    vfs, editor, settings, save: saveSettings, isDirty, projectName,
+    status: (text) => setStatus([text]),
+    onReplaced: (fileMap) => {
+        settings.pristine = filesHash(fileMap);
+        showDiagnostics([]);
+        renderExamples();
+        saveSettings();
+    },
+});
 
 function renderExamples() {
     const list = $("examples-list");
@@ -212,27 +201,22 @@ function renderExamples() {
     }));
 }
 
-/** Replaces the project with an example's files, flags and stdin. */
+/** Replaces the project with an example's files and flags. */
 async function loadExample(id, { force = false } = {}) {
     const ex = EXAMPLES.find((e) => e.id === id);
     if (!ex) return;
     if (!force && isDirty() && !confirm(`Replace the files in your project with the "${ex.title}" example?`)) return;
-    const files = { ...ex.files };
+    const fileMap = { ...ex.files };
     for (const [name, url] of Object.entries(ex.fetch || {})) {
         setStatus([`loading ${name}…`]);
         const resp = await fetch(new URL(url, import.meta.url));
         if (!resp.ok) { setStatus([`could not load ${name} (${resp.status})`]); return; }
-        files[name] = await resp.text();
+        fileMap[name] = await resp.text();
     }
     stopCurrent();
-    await vfs.clear();
-    for (const [name, text] of Object.entries(files)) await vfs.writeFile(name, text);
-    Object.assign(settings, { example: id, flags: ex.flags, stdin: ex.stdin || "", pristine: filesHash(files) });
+    Object.assign(settings, { example: id, flags: ex.flags });
     $("flags").value = settings.flags;
-    $("stdin").value = settings.stdin;
-    showDiagnostics([]);
-    renderExamples();
-    openFile("main.c");
+    await files.setProject(fileMap, { open: "main.c" });
     setStatus(["ready"]);
 }
 
@@ -250,12 +234,9 @@ function showTab(name, visible) {
 }
 for (const t of TABS) $(`tab-${t}`).onclick = () => selectTab(t);
 
-// Diagnostics: shown in their tab and as markers in the editor gutter.
+// Diagnostics: shown in their tab, underlined in the editor, and marked in the file tree and tabs.
 let lastDiags = [];
 const shortPath = (p) => (p || "").replace(/^\/project\//, "");
-function markersFor(name) {
-    return lastDiags.filter((d) => d.file === name).map((d) => ({ line: d.line, severity: d.severity, message: d.message }));
-}
 function showDiagnostics(diags) {
     lastDiags = diags.map((d) => ({ ...d, file: shortPath(d.file) }));
     $("tab-diags").textContent = `Diagnostics (${lastDiags.length})`;
@@ -271,50 +252,151 @@ function showDiagnostics(diags) {
         if (d.fix) b.querySelector(".fix").textContent = `fix: ${d.fix}`;
         b.onclick = () => {
             if (!d.file || !vfs.readFile(d.file)) return;
-            if (d.file !== settings.active) openFile(d.file);
+            if (d.file !== settings.active) files.openFile(d.file);
             editor.goTo(d.line, d.col);
         };
         li.append(b);
         return li;
     }));
-    editor.setMarkers(markersFor(settings.active));
+    // wasmicc: each diagnostic has file, line, col, severity, message and (often) fix.
+    const byFile = {}, worst = {};
+    for (const d of lastDiags) {
+        if (!d.file) continue;
+        (byFile[d.file] ||= []).push(d);
+        if (d.severity === "error" || (d.severity === "warning" && !worst[d.file])) worst[d.file] = d.severity;
+    }
+    editor.setDiagnostics(byFile);
+    files.setProblems(worst);
 }
 
-// Output: program text, then one status line.
+// Output: a terminal. The program's text, what the user typed (echoed inline, as in a console),
+// the input line while the program runs, then one status line when it ends.
+// Enter sends the line; Ctrl+D ends input; Ctrl+C (with nothing selected) stops the program.
+const termInput = $("term-input");
+let termHandlers = null; // { send, eof, stop } while a program runs
+let focusInput = true;   // false for hot-reload runs, so typing in the editor is not interrupted
+
+function sendTermLine(text) {
+    if (!termHandlers) return;
+    currentOut?.write(`${text}\n`, "stdin");
+    termHandlers.send(`${text}\n`);
+}
+termInput.addEventListener("keydown", (e) => {
+    if (!termHandlers) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === "Enter" && !ctrl && !e.shiftKey) {
+        e.preventDefault();
+        const text = termInput.textContent;
+        termInput.textContent = "";
+        sendTermLine(text);
+    } else if (ctrl && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        const text = termInput.textContent;
+        termInput.textContent = "";
+        if (text) { currentOut?.write(text, "stdin"); termHandlers.send(text); }
+        termHandlers.eof();
+        termInput.hidden = true;
+    } else if (ctrl && e.key.toLowerCase() === "c" && !getSelection().toString()) {
+        e.preventDefault();
+        currentOut?.write("^C\n", "stdin");
+        termHandlers.stop();
+    }
+});
+// Pasting several lines sends each complete line; the rest stays in the input line.
+termInput.addEventListener("paste", (e) => {
+    e.preventDefault();
+    const lines = (termInput.textContent + (e.clipboardData?.getData("text/plain") || "")).split(/\r?\n/);
+    termInput.textContent = lines.pop();
+    for (const line of lines) sendTermLine(line);
+    placeCaretAtEnd(termInput);
+});
+// Typing anything other than text (bold, line breaks from the browser) is kept out of the line.
+termInput.addEventListener("input", () => {
+    if (termInput.children.length) { termInput.textContent = termInput.textContent; placeCaretAtEnd(termInput); }
+});
+// A click anywhere in the output panel (but not a text selection) puts the caret in the input line.
+$("panel-output").addEventListener("mouseup", () => {
+    if (!termInput.hidden && !getSelection().toString()) { termInput.focus(); placeCaretAtEnd(termInput); }
+});
+function placeCaretAtEnd(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+}
+
+let currentOut = null;
 function createOutput() {
     const pre = $("output");
     const status = $("output-status");
+    const panels = $("panel-output").parentElement;
     pre.replaceChildren();
     status.textContent = "";
+    termInput.textContent = "";
+    termInput.hidden = true;
     $("btn-stop").hidden = true;
-    let timer = 0;
-    return {
+    let timer = 0, runningShown = false;
+    const scroll = () => { panels.scrollTop = panels.scrollHeight; };
+    const setRunningStatus = (text) => { if (runningShown) status.textContent = text; };
+    const out = {
         write(text, stream) {
             const last = pre.lastChild;
             if (last && last.dataset.stream === stream) last.textContent += text;
             else {
                 const span = document.createElement("span");
                 span.dataset.stream = stream;
-                if (stream === "stderr") span.className = "stderr";
+                if (stream !== "stdout") span.className = stream;
                 span.textContent = text;
                 pre.append(span);
             }
+            if (stream !== "stdin") setRunningStatus("running…");
+            scroll();
         },
         running(stop) {
             // Shown only if the program is still running a moment later, so quick runs do not flicker.
             timer = setTimeout(() => {
+                runningShown = true;
                 status.textContent = "running…";
                 const btn = $("btn-stop");
                 btn.hidden = false;
                 btn.onclick = stop;
             }, 250);
         },
+        inputStart(handlers) {
+            termHandlers = handlers;
+            termInput.hidden = false;
+        },
+        waiting(focus) {
+            clearTimeout(timer);
+            runningShown = true;
+            status.textContent = "waiting for input: type a line and press Enter (Ctrl+D ends input, Ctrl+C stops)";
+            const btn = $("btn-stop");
+            btn.hidden = false;
+            btn.onclick = termHandlers?.stop || null;
+            if (termInput.hidden) return;
+            selectTab("output");
+            if (focus && document.activeElement !== termInput) { termInput.focus(); placeCaretAtEnd(termInput); }
+            scroll();
+        },
+        noInput() {
+            out.write("(input is not available until the page has finished loading; reload to type input)\n", "stderr");
+        },
+        inputDone() {
+            termHandlers = null;
+            termInput.hidden = true;
+            if (document.activeElement === termInput) termInput.blur();
+        },
         done(text) {
             clearTimeout(timer);
             status.textContent = text;
             $("btn-stop").hidden = true;
+            scroll();
         },
     };
+    currentOut = out;
+    return out;
 }
 
 function setStatus(items, right) {
@@ -324,8 +406,9 @@ function setStatus(items, right) {
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 // Run: compile, show diagnostics, run, show the result.
-let running = false, rerun = false, lastWasm = null;
-async function run() {
+let running = false, rerun = false;
+async function run({ hot = false } = {}) {
+    focusInput = !hot;
     if (running) { rerun = true; stopCurrent(); return; }
     running = true;
     $("btn-run").setAttribute("aria-busy", "true");
@@ -347,7 +430,6 @@ async function runOnce() {
     showDiagnostics(res.diags || []);
     const compileItem = `compile ${Math.round(res.ms)} ms`;
     if (!res.ok) {
-        lastWasm = null;
         const errors = lastDiags.filter((d) => d.severity === "error").length;
         if (!lastDiags.length && res.stderr) out.write(res.stderr, "stderr");
         out.done(errors ? `compile failed: ${errors} error${errors === 1 ? "" : "s"}` : "compile failed");
@@ -357,7 +439,6 @@ async function runOnce() {
         setStatus([compileItem, "compile failed"]);
         return;
     }
-    lastWasm = res.wasm;
     selectTab("output");
     setStatus([compileItem, `out.wasm ${kb(res.wasm.length)}`, "running"]);
     const r = await runProgram(res.wasm, out);
@@ -373,36 +454,11 @@ let hotTimer = 0;
 function scheduleHotReload() {
     if (!settings.hot) return;
     clearTimeout(hotTimer);
-    hotTimer = setTimeout(run, 400);
+    hotTimer = setTimeout(() => run({ hot: true }), 400);
 }
 function renderHot() {
     $("btn-hot").textContent = `Hot reload: ${settings.hot ? "on" : "off"}`;
     $("btn-hot").setAttribute("aria-pressed", String(settings.hot));
-}
-
-// Export as HTML: one file that runs the last program when opened from disk.
-async function exportHtml() {
-    if (!lastWasm) {
-        const res = await compileProject();
-        showDiagnostics(res.diags || []);
-        if (!res.ok) { selectTab("diags"); setStatus(["compile failed"]); return; }
-        lastWasm = res.wasm;
-    }
-    const imports = new Set(WebAssembly.Module.imports(new WebAssembly.Module(lastWasm)).map((i) => i.module));
-    const unsupported = ["wasmicc_gpu", "wasmicc_webgpu", "wasmicc_js"].filter((m) => imports.has(m));
-    if (unsupported.length) {
-        setStatus([`export supports the C library and wasm_gfx.h; this program uses ${unsupported.join(", ")}`]);
-        return;
-    }
-    const title = EXAMPLES.find((e) => e.id === settings.example && !isDirty())?.title || "wasmicc program";
-    // wasmicc: exportStandaloneHtml inlines the program and a small host into one file.
-    const html = exportStandaloneHtml({ title, wasmBytes: lastWasm, stdin: settings.stdin });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-    a.download = "program.html";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    setStatus([`exported program.html (${kb(html.length)})`]);
 }
 
 // Work offline: the service worker caches the page, the compiler and every pack.
@@ -429,30 +485,51 @@ async function goOffline() {
     }
 }
 
-async function newFile() {
-    const name = prompt("New file name (.c or .h):", "util.h");
-    if (!name) return;
-    const clean = vfs.normalize(name);
-    if (CPP_RE.test(clean)) { setStatus(["the playground is C only; wasmicc++ is experimental and command-line only"]); return; }
-    if (!SOURCE_RE.test(clean)) { setStatus(["file names must end in .c or .h"]); return; }
-    if (vfs.readFile(clean) !== null) { openFile(clean); return; }
-    await vfs.writeFile(clean, clean.endsWith(".h") ? "" : "#include <stdio.h>\n");
-    openFile(clean);
-}
 
-async function openFolder() {
-    if (typeof window.showDirectoryPicker !== "function") { setStatus(["opening a folder needs a Chromium-based browser"]); return; }
-    let dir;
-    try { dir = await window.showDirectoryPicker(); } catch { return; }
-    if (isDirty() && !confirm("Replace the files in your project with the folder's .c and .h files?")) return;
-    await vfs.clear();
-    const n = await vfs.importDirectoryHandle(dir, (p) => SOURCE_RE.test(p));
-    if (!n) await vfs.writeFile("main.c", "");
-    settings.example = "";
-    settings.pristine = filesHash(currentFiles());
-    renderExamples();
-    openFile(vfs.listFiles().includes("main.c") ? "main.c" : vfs.listFiles()[0]);
-    setStatus([`opened ${n} file${n === 1 ? "" : "s"} from ${dir.name}`]);
+// Layout: the output beside or below the editor, the splitter between them, and the file panel.
+const work = $("work");
+function applyLayout() {
+    const bottom = settings.layout === "bottom";
+    work.dataset.layout = bottom ? "bottom" : "side";
+    work.style.setProperty("--split", `${(settings.split * 100).toFixed(1)}%`);
+    $("splitter").setAttribute("aria-orientation", bottom ? "horizontal" : "vertical");
+    const label = bottom ? "Move the output beside the editor" : "Move the output below the editor";
+    $("btn-layout").setAttribute("aria-label", label);
+    $("btn-layout").title = label;
+    document.querySelector(".pg-main").dataset.files = settings.filesOpen ? "shown" : "hidden";
+    $("btn-files").setAttribute("aria-pressed", String(settings.filesOpen));
+}
+const setSplit = (f) => { settings.split = Math.min(0.85, Math.max(0.15, f)); applyLayout(); };
+function initLayout() {
+    const splitter = $("splitter");
+    splitter.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        splitter.setPointerCapture(e.pointerId);
+        splitter.classList.add("dragging");
+        const move = (ev) => {
+            const r = work.getBoundingClientRect();
+            setSplit(settings.layout === "bottom" ? (r.bottom - ev.clientY) / r.height : (r.right - ev.clientX) / r.width);
+        };
+        const up = () => {
+            splitter.classList.remove("dragging");
+            splitter.removeEventListener("pointermove", move);
+            saveSettings();
+        };
+        splitter.addEventListener("pointermove", move);
+        splitter.addEventListener("pointerup", up, { once: true });
+        splitter.addEventListener("pointercancel", up, { once: true });
+    });
+    splitter.addEventListener("dblclick", () => { setSplit(0.4); saveSettings(); });
+    splitter.addEventListener("keydown", (e) => {
+        const grow = { ArrowLeft: 1, ArrowUp: 1, ArrowRight: -1, ArrowDown: -1 }[e.key];
+        if (!grow) return;
+        e.preventDefault();
+        setSplit(settings.split + grow * 0.03);
+        saveSettings();
+    });
+    $("btn-layout").onclick = () => { settings.layout = settings.layout === "bottom" ? "side" : "bottom"; applyLayout(); saveSettings(); };
+    $("btn-files").onclick = () => { settings.filesOpen = !settings.filesOpen; applyLayout(); saveSettings(); };
+    applyLayout();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -460,19 +537,18 @@ async function openFolder() {
 
 async function boot() {
     $("flags").value = settings.flags;
-    $("stdin").value = settings.stdin;
     $("flags").addEventListener("input", (e) => { settings.flags = e.target.value; saveSettings(); });
-    $("stdin").addEventListener("input", (e) => { settings.stdin = e.target.value; saveSettings(); scheduleHotReload(); });
-    $("btn-run").onclick = run;
-    $("btn-export").onclick = exportHtml;
+    $("btn-run").onclick = () => run();
     $("btn-offline").onclick = goOffline;
-    $("btn-new-file").onclick = newFile;
-    $("btn-open-dir").onclick = openFolder;
     $("btn-examples").onclick = () => { settings.examplesOpen = !settings.examplesOpen; saveSettings(); renderExamples(); };
     $("btn-hot").onclick = () => { settings.hot = !settings.hot; saveSettings(); renderHot(); if (settings.hot) run(); };
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+        // The editor handles Ctrl+Enter itself (and marks the event handled); this covers the rest of the page.
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) { e.preventDefault(); run(); }
+        // Ctrl+B shows or hides the file panel.
+        if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); $("btn-files").click(); }
     });
+    initLayout();
     renderHot();
     if (settings.offline) { $("btn-offline").textContent = "Offline ready"; $("btn-offline").disabled = true; }
 
@@ -480,7 +556,9 @@ async function boot() {
     if (vfs.listFiles().length === 0) await loadExample(settings.example || "hello", { force: true });
     else {
         renderExamples();
-        openFile(vfs.readFile(settings.active) !== null ? settings.active : vfs.listFiles()[0]);
+        // Reopen the tabs from last time.
+        for (const t of [...(settings.tabs || [])]) if (t !== settings.active) files.openFile(t);
+        files.openFile(vfs.readFile(settings.active) !== null ? settings.active : vfs.listFiles().find((f) => f.endsWith(".c")) || vfs.listFiles()[0]);
     }
 
     if ("serviceWorker" in navigator) {

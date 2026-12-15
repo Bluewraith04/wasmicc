@@ -11,8 +11,8 @@
     --bg: #fafaf9; --fg: #0a0a0a; --muted: #525252; --faint: #737373;
     --line: #e5e5e5; --line2: #d4d4d4; --surface: #efefed; --code: #f3f3f1;
     --inv-bg: #0a0a0a; --inv-fg: #fafaf9;
-    --syn-kw: #000000; --syn-str: #4a4a4a; --syn-com: #6b6b6b; --syn-num: #333333;
-    --syn-pp: #5c5c5c; --syn-fn: #0a0a0a; --syn-p: #6b6b6b;
+    --syn-kw: #2d5fd2; --syn-str: #23854a; --syn-com: #808080; --syn-num: #b8620e;
+    --syn-pp: #9b45b0; --syn-fn: #0a0a0a; --syn-type: #0d8291; --syn-p: #6b6b6b;
     --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
     color-scheme: light;
@@ -21,8 +21,8 @@
     --bg: #0a0a0a; --fg: #ededed; --muted: #a3a3a3; --faint: #8a8a8a;
     --line: #262626; --line2: #404040; --surface: #171717; --code: #121212;
     --inv-bg: #fafaf9; --inv-fg: #0a0a0a;
-    --syn-kw: #ffffff; --syn-str: #b8b8b8; --syn-com: #8a8a8a; --syn-num: #d4d4d4;
-    --syn-pp: #a3a3a3; --syn-fn: #ededed; --syn-p: #8a8a8a;
+    --syn-kw: #84acff; --syn-str: #8fd6a2; --syn-com: #858585; --syn-num: #f0ad6e;
+    --syn-pp: #d6a2e8; --syn-fn: #ededed; --syn-type: #63ccd6; --syn-p: #8a8a8a;
     color-scheme: dark;
 }
 
@@ -33,12 +33,12 @@ code, pre, kbd { font-family: var(--mono); }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
 /* Syntax colours, shared with the playground editor. */
-.t-kw { color: var(--syn-kw); font-weight: 700; }
+.t-kw { color: var(--syn-kw); font-weight: 600; }
 .t-str { color: var(--syn-str); }
 .t-com { color: var(--syn-com); font-style: italic; }
 .t-num { color: var(--syn-num); }
-.t-pp { color: var(--syn-pp); font-weight: 600; }
-.t-fn { color: var(--syn-fn); font-weight: 500; }
+.t-pp { color: var(--syn-pp); }
+.t-fn { color: var(--syn-fn); }
 .t-p { color: var(--syn-p); }
 
 /* Header */

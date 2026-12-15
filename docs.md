@@ -31,9 +31,16 @@ A small C compiler that runs in the browser.
 <!-- lead -->
 The first hour of learning C is spent on setup, not on C.
 
-To run a C program today you install a compiler, set up a path, and find an editor that knows
-where the compiler is. On Windows that is a list of steps that breaks in ways a beginner cannot
-fix. On a locked-down school laptop it is often not possible at all.
+To run a C program today you install a compiler, add it to `PATH`, and find an editor that knows
+where the compiler is. On Windows that starts with a choice between MinGW, MSYS2, Cygwin and
+Visual Studio, each installed differently. Then it breaks in ways a beginner cannot fix:
+
+- an IDE bundle that ships an old compiler;
+- a `PATH` that finds a different `gcc` from the one the editor uses;
+- antivirus software that quarantines the program you just built;
+- a space or non-ASCII letter in the user folder;
+- a lab machine where students cannot install anything, with a compiler version that differs from
+  the one at home, so code that builds in one place fails in the other.
 
 Compiling in the browser should fix this. The existing ways to do it are too heavy or change what
 you are learning:
@@ -195,10 +202,10 @@ file builds with `clang --target=wasm32`.
 
 ### Try it
 
-The playground is an editor that runs in the browser: write C, press Ctrl+Enter, and it compiles
-and runs in the tab. It works offline after the first visit. Its source is in
-`platform/playground/`; `node scripts/serve_site.mjs` serves it with these docs
-([section 8](#the-playground)).
+The playground is a small IDE that runs in the browser. Write C in one file or across folders,
+press Ctrl+Enter, and it compiles and runs in the tab. Projects download and import as `.zip`
+files, and it works offline after the first visit. Its source is in `platform/playground/`;
+`node scripts/serve_site.mjs` serves it with these docs ([section 8](#the-playground)).
 
 <!-- site-html: <a class="btn" href="playground/">Open the playground</a> -->
 
@@ -544,7 +551,8 @@ It returns `{ compile, loadPack, hasPack, terminate }`. `compile({ files, args }
 leaking memory.
 
 `wasmiccCreateHost(options)` takes `onStdout`, `onStderr`, `stdin` (a string or bytes the
-program reads as its input), `canvas`, `kvStore`, `jsImports` and related options, and returns
+program reads as its input, or a function `(maxBytes) => string | bytes | null` called
+synchronously whenever the program needs more; `null` or empty means end of input), `canvas`, `kvStore`, `jsImports` and related options, and returns
 `importObject`, `bindMemory` and `pushEvent`. `runMain(instance)` returns the exit status;
 `exit()` inside the program ends it with that status.
 
@@ -578,20 +586,46 @@ frame callbacks; it does not include the GPU hosts or `wasm_js.h`.
 `platform/playground/` is the editor in the browser, and a worked example of the API above. It is
 **C only**: it loads `wasmicc.wasm` and never `wasmicc++.wasm`, and refuses to create C++ files.
 
-- Files are kept in the browser's private file system. Every `.c` file in the project is compiled
-  together; `-I` points at the project folder. "Open folder" (Chromium only) copies the `.c` and
-  `.h` files of a local folder in.
-- The flags box takes any `wasmicc` flags. The stdin box is the program's input.
-- Output, Diagnostics (click one to jump to it), Canvas (shown when the program draws) and Memory
-  (shown with `-g`: memory size, stack pointer and a hex view after the run).
+- The editor is [CodeMirror 6](https://codemirror.net/) (MIT) with its C mode: syntax colours,
+  bracket matching, auto-indent, search (Ctrl+F), undo per file and errors underlined in place.
+  It is bundled into `platform/playground/vendor/codemirror.mjs` by
+  `node scripts/vendor_codemirror.mjs`, with every bundled package's license next to it, so the
+  page loads nothing from other sites. The bundle is about 135 KB gzipped and only the playground
+  loads it.
+- A project is a tree of files and folders, kept in the browser's private file system. Every `.c`
+  file in every folder is compiled and linked together. `#include "x.h"` looks next to the
+  including file first, then from the project folder (`-I /project`), so `#include "lib/x.h"`
+  works from anywhere.
+- Files open in tabs. Files and folders can be created, renamed or moved (rename to a new path),
+  deleted, and downloaded one at a time. Files with errors or warnings are marked in the tree and
+  the tabs.
+- Download (↓ at the top of the file list) saves the whole project as a `.zip`. Import (↑) adds
+  files, or replaces the project with a `.zip`. Dropping files, a folder or a `.zip` on the file
+  list or the editor does the same. "Open folder" (Chromium only) replaces the project with a local
+  folder. Imports keep text files only and skip hidden folders, `node_modules` and `build`.
+- The flags box takes any `wasmicc` flags.
+- Output is a terminal, as on the command line: when the program reads input it waits, and you
+  type into the Output panel. Enter sends the line, Ctrl+D ends input (`EOF`) and Ctrl+C stops
+  the program. Pasting several lines sends each one. `stdout` is flushed before every read, so a
+  prompt printed without a newline shows before the program waits.
+- The other panels: Diagnostics (click one to jump to it), Canvas (shown when the program draws)
+  and Memory (shown with `-g`: memory size, stack pointer and a hex view after the run).
+- The results sit beside the editor or below it (the button at the right of the results bar). Drag
+  the line between them to resize; double-click it to reset. The file panel hides with the button
+  at the top left or Ctrl+B. The layout is remembered.
 - Every program runs in a Web Worker, so the page never freezes and Stop ends a program that
   never returns. Programs that draw get the canvas as an `OffscreenCanvas`.
-- Hot reload recompiles and reruns a moment after each edit. Export as HTML downloads the program
-  as one file. "Work offline", in the status bar, caches the compiler, every pack and the
-  examples; the compiler and the packs C needs are also cached on the first visit.
-- Examples: hello world, reading input, structs and pointers, a bouncing ball (`wasm_gfx.h`),
-  decoding a PNG with the unmodified `stb_image.h`, a SIMD loop (`-msimd128`) and a WebGPU
-  triangle (`-lwebgpu`).
+- A program in a worker cannot receive messages while it runs, so it cannot simply wait for a
+  line from the page. To read input it makes a synchronous request to `__stdin`, which the
+  playground's service worker (`sw.js`) holds open until you press Enter. This needs no special
+  server headers, so it works on GitHub Pages. Until the service worker has started (the first
+  seconds of a first visit) a program reads an empty input.
+- Hot reload recompiles and reruns a moment after each edit. "Work offline", in the status bar,
+  caches the compiler, every pack and the examples; the compiler and the packs C needs are also
+  cached on the first visit.
+- Examples: hello world, reading input, structs and pointers, modules and folders, a bouncing ball
+  (`wasm_gfx.h`), decoding a PNG with the unmodified `stb_image.h`, a SIMD loop (`-msimd128`)
+  and a WebGPU triangle (`-lwebgpu`).
 
 ### The site
 
@@ -741,7 +775,9 @@ sanitizer check. CI does not run the GPU tests.
 
 Rules for contributions:
 
-- Plain C99, no third-party code, no warnings with `-Wall -Wextra`.
+- The compiler and runtime: plain C99, no third-party code, no warnings with `-Wall -Wextra`.
+- The site and the playground may ship third-party files only as committed copies with their
+  licenses next to them (CodeMirror, the fonts), never loaded from other sites.
 - No `<stdio.h>` or OS calls in `core/` or `lang/`.
 - No C++ concepts in `core/` or `lang/c/`; the C-only build must contain no C++ code.
 - The only spellings of the name are `wasmicc` and `WASMICC`.
