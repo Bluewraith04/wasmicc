@@ -53,3 +53,7 @@ node platform/host_abi/wasmicc_run.mjs hello.wasm
 
 To try the in-browser editor (C only): `node scripts/serve_lab.mjs`, then open
 `http://127.0.0.1:8080/pwa/`.
+
+## License
+
+MIT. See [LICENSE](LICENSE). `tests/fixtures/stb_image.h` is by Sean Barrett and keeps its own license (public domain or MIT).
