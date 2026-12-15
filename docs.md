@@ -1,0 +1,528 @@
+# wasmicc documentation
+
+This file is the project's documentation. The web version of the docs is meant to be this file,
+rendered.
+
+- [1. Overview](#1-overview)
+- [2. Getting started](#2-getting-started)
+- [3. Command line](#3-command-line)
+- [4. Language support](#4-language-support)
+- [5. C library](#5-c-library)
+- [6. Environment headers](#6-environment-headers)
+- [7. Power pack: SIMD and GPU](#7-power-pack-simd-and-gpu)
+- [8. Using it from a web page](#8-using-it-from-a-web-page)
+- [9. Running programs: the host ABI](#9-running-programs-the-host-abi)
+- [10. Debugging](#10-debugging)
+- [11. Compatibility with GCC and Clang](#11-compatibility-with-gcc-and-clang)
+- [12. Sizes and speed](#12-sizes-and-speed)
+- [13. Building and testing](#13-building-and-testing)
+- [14. Known limitations](#14-known-limitations)
+
+Numbers in this file were measured on 15 Dec 2026.
+
+---
+
+## 1. Overview
+
+wasmicc compiles C to WebAssembly. It is small enough to load in a web page, so a page can
+compile and run C without a server. The same compiler runs as a native command-line program, and
+for the same files and flags both produce byte-identical output.
+
+- `wasmicc` compiles C: C99, C11, C17 and the common C23 features.
+- `wasmicc++` compiles C and C++. **C++ support is experimental**: only a few C++ features work
+  (see [section 4](#c-experimental)). It says so in `--version` and `--help`.
+
+How it works:
+
+```
+source files -> preprocessor -> C or C++ frontend -> lowering -> WebAssembly writer -> linker -> program.wasm -> host
+```
+
+- The compiler never touches the disk or network itself. Every `#include` goes through a file
+  loader that the host supplies: memory or the browser's private file system in a page, the real
+  disk on the command line.
+- There is no large optimizer. wasmicc does cheap work (constant folding, keeping simple locals out
+  of memory, removing unused code and data) and leaves the rest to the WebAssembly engine.
+- Locals whose address is never taken live in WebAssembly locals. Everything else lives on a stack
+  in linear memory, which grows down toward address 0, so a stack overflow traps.
+- The C compiler contains no C++ code. `wasmicc++` adds the C++ frontend on top of the same core.
+
+The compiler is written in plain C99 with no third-party code.
+
+---
+
+## 2. Getting started
+
+### Requirements
+
+- A C99 compiler. The project uses Zig's `zig cc`; MSVC also builds it through CMake.
+- [xmake](https://xmake.io), or CMake 3.15 or newer.
+- [Node.js](https://nodejs.org) for the build scripts, the runner and the tests.
+- Zig is also needed to build the browser version of the compiler and the library packs.
+- Optional: `wasm-tools` (validates output in the tests), `wasm-opt` from Binaryen (shrinks the
+  browser build).
+
+### Build the native compiler
+
+With xmake:
+
+```sh
+xmake f -m release --toolchain=zigcc
+xmake
+```
+
+The binaries land in `build/<platform>/<arch>/release/` (`wasmicc` and `wasmicc++`).
+
+With CMake:
+
+```sh
+cmake -S . -B build/cmake
+cmake --build build/cmake --config Release --target wasmicc wasmicc++
+```
+
+`CMakeLists.txt` is generated from `xmake.lua` by `node scripts/gen_cmakelists.mjs`. Regenerate it
+after changing `xmake.lua`.
+
+### Build the C library and the browser compiler
+
+```sh
+node scripts/build_packs.mjs
+```
+
+This compiles the C library with wasmicc and writes:
+
+- `build/dist/sysroot/` — headers and libraries for the command line (and a Clang-compatible sysroot);
+- `build/dist/packs/` — the same files packed for the browser, plus `manifest.json`;
+- `build/dist/wasmicc.wasm` — the compiler built for the browser.
+
+The native compiler finds the sysroot by itself when it sits under `build/`. Elsewhere, pass
+`--sysroot <dir>` or set `WASMICC_SYSROOT`.
+
+### First program
+
+```c
+/* hello.c */
+#include <stdio.h>
+
+int main(void) {
+    printf("hello, %s\n", "world");
+    return 0;
+}
+```
+
+```sh
+wasmicc hello.c -o hello.wasm
+node platform/host_abi/wasmicc_run.mjs hello.wasm
+```
+
+The runner calls `main`, runs `atexit` handlers, flushes output and exits with the program's
+status. Options: `--entry=<export>` to call another exported function, `--kv=<file>` for the file
+that stores the key-value data of `wasm_sys.h` (default `.wasmicc_kv.json`).
+
+---
+
+## 3. Command line
+
+The command line follows GCC and Clang. Flags a build script commonly passes are accepted; flags
+that mean nothing for WebAssembly are accepted and do nothing; any other unknown flag is an error
+that names the flag. Exit status is 0 on success and non-zero on any error.
+
+### Accepted flags
+
+| Flag | Meaning |
+| --- | --- |
+| `-c` | Compile only; write an object file. |
+| `-o FILE`, `-oFILE` | Output file. Default `a.out`. |
+| `-I DIR`, `-isystem DIR`, `-iquote DIR`, `-idirafter DIR` | Add an include directory. |
+| `-D NAME[=VALUE]`, `-U NAME`, `-include FILE` | Define, undefine, or include before the source. Applied in command-line order. |
+| `-x c`, `-x c++` | Language of the following files. Otherwise: `.c` is C; `.cpp`, `.cc`, `.cxx`, `.C` are C++. |
+| `-std=STD` | `c99`, `c11`, `c17`, `c23` and GCC spellings (`c2x`, `gnu11`, `iso9899:1999`, ...); `c++98` to `c++23`, `gnu++XX` for C++. A C++ standard on a C file (or the reverse) is ignored, like GCC. Default: C17 plus the supported C23 features. |
+| `-E` | Preprocess only. With `-dM`, print the macro definitions. |
+| `-fsyntax-only` | Check the source; write nothing. |
+| `-g`, `-g0` ... `-g3` | Debug info and safety checks (`-g0` turns them off). See [section 10](#10-debugging). |
+| `-ftrapv`, `-fsanitize=signed-integer-overflow` | Trap on signed integer overflow. |
+| `-msimd128`, `-mno-simd128` | Allow or forbid SIMD instructions (needed for `wasm_simd.h`). |
+| `-l NAME`, `-L DIR` | Link a library, add a library directory. |
+| `-nostdlib`, `-nodefaultlibs`, `-nolibc` | Do not link the C library by default. |
+| `--sysroot DIR` | Use this directory for system headers and libraries. |
+| `--target=wasm32*`, `-target wasm32*` | Accepted; any non-wasm32 target is an error. |
+| `-M`, `-MM`, `-MD`, `-MMD`, `-MF FILE`, `-MT T`, `-MQ T`, `-MP` | Write Make dependency files, as GCC does. |
+| `-ferror-limit=N`, `-fmax-errors=N` | Stop after N errors (default 20). |
+| `-v` | Print the version and continue. |
+| `--version`, `--help` | Print and exit. |
+
+The C library is linked by default. `-lm`, `-lpthread`, `-ldl` and `-lrt` are accepted and refer
+to it.
+
+### Accepted, no effect
+
+`-O*` (any level), `-W*` (any warning flag), `-w`, `-Werror`, `-pedantic`, `-pedantic-errors`,
+`-fPIC`, `-fpic`, `-pipe`, `-ffreestanding`, `-fno-builtin`, `-fwrapv`, `-fno-exceptions`,
+`-fno-rtti`, `-march=`, `-mcpu=` and similar code-generation flags.
+
+Note that `-w`, `-Werror` and `-pedantic` do **not** change which diagnostics are shown or whether
+warnings fail the build.
+
+### Refused
+
+- `-fexceptions`, `-fcxx-exceptions`: "exceptions are not supported".
+- Targets other than wasm32.
+- Unknown flags that are not warning, optimization or code-generation flags.
+
+### Separate compilation
+
+```sh
+wasmicc -c a.c -o a.o
+wasmicc -c b.c -o b.o
+wasmicc a.o b.o -lm -o app.wasm
+```
+
+Object files use a private format, readable only by the same wasmicc version. The linker reports
+every unresolved or duplicate symbol and names the files involved. A definition in your own code
+takes precedence over one in a library. The linker removes every function and object nothing uses.
+
+---
+
+## 4. Language support
+
+Status comes from the feature suite, `tests/feature_tests.mjs`. Each check compiles a small program
+with wasmicc and with Clang (`zig cc` / `zig c++`) and compares the output. A check is:
+
+- **supported** — the outputs must match;
+- **limitation** — known not to work (the note says why); the suite fails if it starts working, so
+  this list stays accurate;
+- **difference** — a deliberate, documented difference from Clang;
+- **reject** — must be refused with an error.
+
+Current totals: 283 checks; 179 supported, 94 limitations, 1 difference, 9 rejects. The full
+list, with notes, is in `tests/feature_corpus_c.mjs`, `tests/feature_corpus_cpp.mjs` and
+`tests/feature_corpus_cli.mjs`. Run `node tests/feature_tests.mjs` to see it.
+
+### C
+
+All C99, C11, C23, preprocessor, C library and command-line checks pass.
+
+- **C99:** designated initializers, compound literals, flexible array members, bitfields (Clang
+  layout), structs passed and returned by value, K&R definitions, `goto` (any control flow),
+  `switch`, varargs, hex float literals, universal character names, UTF-8 identifiers, `inline`,
+  `restrict`.
+- **Variable length arrays:** one-dimensional VLAs and VLA parameters (`int a[n]`). Only the first
+  dimension may be a runtime value; `int a[n][m]` is rejected with an error.
+- **C11/C17:** `_Static_assert`, `_Generic`, `_Alignas`/`_Alignof`, `_Noreturn`, anonymous structs
+  and unions, `u8`/`u`/`U` literals. `_Atomic` and `_Thread_local` compile as ordinary objects
+  (programs are single-threaded). There is no `<threads.h>`.
+- **C23:** `#embed`, `__has_include`, `__has_embed`, `__has_c_attribute`, `nullptr` and
+  `nullptr_t`, `bool`/`true`/`false` as keywords, `typeof`/`typeof_unqual`, `constexpr`, `auto`
+  type inference, `0b` literals, `1'000` digit separators, `[[...]]` attributes, `{}`
+  initializers, `__VA_OPT__`, `#elifdef`/`#elifndef`, `#warning`.
+- **Preprocessor:** the C standard's macro examples (6.10.3.5) give the same result as Clang.
+  `#if` uses `intmax_t`/`uintmax_t` arithmetic. `#line` changes `__LINE__` and `__FILE__`.
+  `_Pragma` is accepted; pragmas other than `#pragma once` are ignored. Clang's wasm32 predefined
+  macros are defined (`__wasm__`, `__wasm32__`, `__ILP32__`, `__SIZE_TYPE__`, `__INT_MAX__`, ...),
+  plus `__WASMICC__`.
+- **Builtins:** `__builtin_offsetof`, `__builtin_nan`/`inf`/`huge_val`, and
+  `__builtin_sqrt`/`floor`/`ceil`/`trunc`/`rint`/`nearbyint`/`fabs`/`copysign` (and `f` forms),
+  which become single WebAssembly instructions.
+- **Not supported:** `_Complex` (clear error), inline `asm` (clear error), `setjmp`/`longjmp`.
+- **Difference from Clang:** `long double` is 64-bit (Clang uses 128-bit on wasm32).
+- **Conformance:** the public [c-testsuite](https://github.com/c-testsuite/c-testsuite) passes 207
+  of 220. The 13 skipped: 00124, 00199, 00201, 00205, 00206, 00209, 00211, 00212 and 00218
+  (function-pointer declarators, `goto` into a nested block, a macro rescan case, brace elision,
+  run-time edge cases), and 00210, 00213, 00214, 00216 (GNU extensions).
+
+### C++ (experimental)
+
+`wasmicc++` builds and keeps C output identical, but C++ is not usable yet. Of 90 C++ language and
+library checks, 3 pass: `extern "C"`, `do`/`while` with `break`/`continue`, and chained calls through
+`const` member functions. The other 87 are listed with a cause:
+
+- not parsed yet: namespaces, references, most class member syntax, templates, lambdas,
+  `constexpr`, `static_assert`, `enum class`, casts, raw strings, and some operators such as `%=`;
+- invalid WebAssembly for `long long`, `float` and `double` values;
+- wrong results for `unsigned`, `char` and `short` arithmetic;
+- crashes at run time in the standard containers;
+- missing `<cstdio>` and `<charconv>`.
+
+The C++ standard library headers (47, including `vector`, `string`, `map`, `iostream`) are built
+into `wasmicc++`, but none of the library checks pass yet. A generated table of every C++ check is
+written to `build/dist/cpp_limitations.md` by `node scripts/gen_cpp_limitations.mjs`.
+
+Not planned for C++: exceptions and RTTI.
+
+---
+
+## 5. C library
+
+The C library is written in C, compiled by wasmicc, and builds with Clang from the same source.
+In the browser it is a separate cached file (the `libc` pack).
+
+Headers: `assert.h`, `complex.h` (error: not supported), `ctype.h`, `errno.h`, `fenv.h`,
+`inttypes.h`, `locale.h` (`"C"` only), `math.h`, `setjmp.h` (declared, not implemented),
+`stdatomic.h`, `stdio.h`, `stdlib.h`, `string.h`, `tgmath.h`, `time.h`, `uchar.h`, `wchar.h`,
+`wctype.h`. Built into the compiler: `stdint.h`, `stddef.h`, `stdbool.h`, `stdarg.h`,
+`stdalign.h`, `stdnoreturn.h`, `float.h`, `iso646.h`, `limits.h`, `wasmicc.h`.
+
+Missing on purpose: processes, signals, threads, sockets. `getenv` returns `NULL`.
+
+- **Memory:** `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc`; 16-byte alignment; `NULL`
+  when memory runs out. With `-g`, invalid and double `free` trap.
+- **stdio:** `stdout` is line-buffered and `stderr` unbuffered; both go to the host. `fopen`
+  reads and writes the virtual file system. Output is flushed at exit.
+- **printf and scanf:** every C99 conversion, including `%a`, `%n`, `%[...]`, field widths and
+  length modifiers. `printf` prints the exact decimal value of a double, correctly rounded.
+  `strtod`, `strtof` and `scanf` round correctly and accept hex floats, `inf` and `nan`.
+- **math.h:** every C99 function, with `f` and `l` variants, and the classification macros.
+  `sqrt`, `floor`, `ceil`, `trunc`, `fabs`, `fmod`, `remainder`, `remquo`, `rint`, `round`,
+  `nextafter`, `ilogb`, `logb` and `scalbn` are exact. `exp`, `log`, `pow`, the trigonometric
+  and hyperbolic functions, `erf` and the gamma functions are accurate to about 12 significant
+  digits, not to the last bit.
+- **inttypes.h:** all `PRI*` and `SCN*` macros. **wchar.h:** the common `wcs*` and `wmem*`
+  functions, `wcstol`, `wcstod`, `btowc`, `wctob`, `mbsinit`.
+- **time.h:** `time()` and `clock()` read the host's wall clock and monotonic clock.
+
+---
+
+## 6. Environment headers
+
+Plain C headers for what a program needs from its surroundings. They are part of the base
+download, add nothing to a program that does not include them, and declare WebAssembly imports
+that the host provides ([section 9](#9-running-programs-the-host-abi)).
+
+| Header | Covers |
+| --- | --- |
+| `wasm_mem.h` | Memory size and growth, heap and stack bounds. |
+| `wasm_gfx.h` | A linear framebuffer and 2D canvas drawing. |
+| `wasm_input.h` | Keyboard, pointer and gamepad state and events. |
+| `wasm_audio.h` | A PCM sample buffer filled at a fixed rate. |
+| `wasm_sys.h` | Monotonic and wall clocks, frame callback, key-value storage. |
+| `wasm_js.h` | Calling page JavaScript and being called from it; passing UTF-8 strings and bytes. Not available in the command-line runner. |
+
+The function lists are in the headers themselves, in `runtime/env/`.
+
+`<wasmicc.h>` provides the import and export macros:
+
+```c
+#include <wasmicc.h>
+
+WASMICC_IMPORT("env", "log_number") void log_number(int n);
+
+WASMICC_EXPORT("add") int add(int a, int b) { return a + b; }
+```
+
+They expand to Clang's `import_module`, `import_name` and `export_name` attributes, so the same
+file builds with `clang --target=wasm32`.
+
+---
+
+## 7. Power pack: SIMD and GPU
+
+One optional pack (17.5 KB gzipped) with:
+
+- `wasm_simd.h` and `wasm_simd128.h` — 128-bit SIMD with the same names as Clang's
+  `wasm_simd128.h`. Needs `-msimd128`.
+- `wasm_gpu.h` — a small C GPU library. Built-in 2D and 3D pipelines run on WebGPU and on WebGL2;
+  custom WGSL shaders and compute need WebGPU.
+- `webgpu.h` — the standard C WebGPU header and implementation, for porting existing code.
+
+In a web page the pack is fetched the first time a source includes one of these headers. On the
+command line its files are in the sysroot. The command-line runner has no GPU and refuses GPU
+imports with a message. GPU code has been tested in Chrome only.
+
+---
+
+## 8. Using it from a web page
+
+Files to host, from `build/dist` and `platform/`:
+
+- `wasmicc.wasm` (C compiler),
+- `packs/` (`manifest.json` and the pack files),
+- `platform/embed/wasmicc_embed.mjs` and `platform/host_abi/wasmicc_host.mjs`.
+
+No special server headers and no backend are needed.
+
+```html
+<script type="module">
+  import { wasmiccCreateCompiler } from "./wasmicc_embed.mjs";
+  import { wasmiccCreateHost, runMain } from "./wasmicc_host.mjs";
+
+  const cc = await wasmiccCreateCompiler({
+    wasmUrl: "./wasmicc.wasm",
+    manifestUrl: "./packs/manifest.json",
+    useWorker: true,
+  });
+
+  const res = await cc.compile({
+    files: { "/main.c": '#include <stdio.h>\nint main(void) { puts("hi"); return 0; }\n' },
+    args: ["/main.c", "-o", "/out.wasm"],
+  });
+  if (!res.ok) throw new Error(res.stderr);
+
+  const host = wasmiccCreateHost({ onStdout: (text) => console.log(text) });
+  const { instance } = await WebAssembly.instantiate(res.wasm, host.importObject);
+  host.bindMemory(instance.exports.memory);
+  const status = runMain(instance); // runs main and atexit handlers, flushes stdout
+</script>
+```
+
+`wasmiccCreateCompiler(options)`:
+
+- `wasmUrl` or `wasmBytes` — the compiler;
+- `manifestUrl` or `manifest` — the pack list (`baseUrl` overrides where packs are fetched from);
+- `useWorker` — compile in a Web Worker;
+- `autoLoadPacks` — set to `false` to stop automatic loading of the power pack.
+
+It returns `{ compile, loadPack, hasPack, terminate }`. `compile({ files, args })` returns
+`{ ok, rc, wasm, diags, stderr }`. Each entry of `diags` has `severity`, `file`, `line`, `col`,
+`length`, `message` and `fix`. One compiler instance can be reused for many compiles without
+leaking memory.
+
+`wasmiccCreateHost(options)` takes `onStdout`, `onStderr`, `canvas`, `kvStore`, `jsImports` and
+related options, and returns `importObject` and `bindMemory`. `runMain(instance)` returns the exit
+status; `exit()` inside the program ends it with that status.
+
+`exportStandaloneHtml({ title, wasmBytes, entry })` returns one HTML file that contains the
+program and runs when opened from disk.
+
+### The lab
+
+`platform/pwa/` is a small offline-capable editor: a file list, Run, a memory view, hot reload,
+opening a local folder, and caching for offline use. It is **C only**: it loads `wasmicc.wasm`
+and never `wasmicc++.wasm`, does not cache the C++ pack, and refuses to create C++ files. It
+compiles `main.c`.
+
+To try it locally, after `node scripts/build_packs.mjs`:
+
+```sh
+node scripts/serve_lab.mjs        # http://127.0.0.1:8080/pwa/ (pass a port to change it)
+```
+
+The lab expects `/wasmicc.wasm` and `/packs/` at the server root and the embed and host files at
+`/embed/` and `/host_abi/`; `serve_lab.mjs` serves that layout from `build/dist` and `platform/`.
+
+---
+
+## 9. Running programs: the host ABI
+
+A compiled program talks to its host through a fixed, versioned set of WebAssembly imports in four
+groups: graphics, input, audio and system (clocks, key-value storage, stdout/stderr). The GPU
+libraries add optional groups. Values crossing the boundary are only integers, floats and pointers
+into linear memory.
+
+Hosts:
+
+- the browser shim, `platform/host_abi/wasmicc_host.mjs`;
+- the runner, `platform/host_abi/wasmicc_run.mjs`, which uses the same shim on Node or Bun.
+
+A host that lacks a group the program imports refuses it with one message naming the library.
+
+The same host works for Rust compiled with standard `rustc`: `platform/bindings/` is a small
+bindings crate over the four groups.
+
+---
+
+## 10. Debugging
+
+- **Diagnostics** give file, line and column, show macro expansion steps, and suggest a fix where
+  there is a likely one (for example a missing `;` on the right line). The compiler recovers and
+  reports up to 20 errors by default.
+- **`-g`** adds a `name` section and debug records, and makes the program trap with a source
+  location on: null pointer use, out-of-bounds access to arrays of known size, stack overflow,
+  and use of a stack variable after its function returned. Debug `malloc` traps on invalid and
+  double `free`.
+- **`-ftrapv`** traps on signed integer overflow.
+- Without these flags none of the checks are in the output.
+- The lab's memory view (needs `-g`) shows stack frames, globals and heap blocks.
+
+---
+
+## 11. Compatibility with GCC and Clang
+
+- The same source builds with `clang --target=wasm32` using the sysroot in `build/dist/sysroot`.
+- Struct layout, padding, bitfields, varargs and the stack pointer follow the wasm32 C ABI that
+  Clang uses.
+- Generated WebAssembly uses only: the 1.0 core, sign-extension, non-trapping float-to-int, bulk
+  memory and mutable globals. SIMD only with `-msimd128`.
+- Known differences: 64-bit `long double`; flags accepted without effect (section 3); `math.h`
+  accuracy (section 5).
+
+---
+
+## 12. Sizes and speed
+
+| File | Size (gzip) |
+| --- | --- |
+| `wasmicc.wasm` (C) | 59.5 KB (165,588 bytes raw) |
+| `wasmicc++.wasm` (C and C++, C++ headers built in) | 97.7 KB (307,453 bytes raw) |
+| `libc` pack | 44.8 KB |
+| environment headers pack | 3.6 KB |
+| `stl-rt` pack (C++ only) | 0.8 KB |
+| `wasmicc_host.mjs` | 5.0 KB |
+| `wasmicc_embed.mjs` | 4.6 KB |
+| power pack (optional) | 17.5 KB |
+
+The base download for C is about 118 KB gzipped.
+
+Program sizes: an empty program is 53 bytes. A hello world with `puts` is 5,821 bytes; one that
+calls `printf` is about 16.7 KB, because `printf` always includes the floating-point formatter.
+
+Compile speed, with the browser build: loading the compiler takes under 5 ms; a 300-line program
+compiles in 4–10 ms; `stb_image.h` takes 220–285 ms; throughput is about 41,000–52,000 lines per
+second.
+
+Run-time speed: on the benchmark set, generated code is on average about 2.5 times slower than
+GCC/Clang `-O2` native code (copy-heavy code is slower than that).
+
+---
+
+## 13. Building and testing
+
+Source layout:
+
+| Path | Contents |
+| --- | --- |
+| `core/` | Shared by C and C++: source and diagnostics, preprocessor, lowering, WebAssembly writer, linker, driver. No OS calls. |
+| `subprojects/c/` | The C frontend. |
+| `subprojects/cpp/` | The C++ frontend and C++ headers (experimental). |
+| `cli/` | The native command line (the only code that touches the file system). |
+| `runtime/` | C library, environment headers, `stl_rt`, SIMD, GPU and WebGPU libraries. |
+| `platform/` | Browser embed, host shim and runner, lab, Rust bindings. |
+| `scripts/` | Browser build, packs, generators, guardrail checks. |
+| `tests/` | `harness.mjs` runs everything; `feature_tests.mjs` is the feature suite. |
+
+Tests:
+
+```sh
+node tests/harness.mjs          # everything: corpora, libc, linker, self-hosting, stb_image,
+                                # c-testsuite, diagnostics, debug checks, packs, feature suite, sizes
+node tests/feature_tests.mjs    # the feature suite only; add a filter, e.g. "c23" or "pp_"
+```
+
+The harness needs `zig`, `wasm-tools` and Node on the path. The browser tests
+(`tests/browser_tests.mjs`) need Playwright in `tests/browser_deps/`.
+
+Rules for contributions:
+
+- Plain C99, no third-party code, no warnings with `-Wall -Wextra`.
+- No `<stdio.h>` or OS calls in `core/` or `subprojects/`.
+- No C++ concepts in `core/` or `subprojects/c/`; the C-only build must contain no C++ code.
+- The only spellings of the name are `wasmicc` and `WASMICC`.
+- The C compiler compiles itself, and that build must give byte-identical output.
+
+To add a feature check, add an entry to the matching `tests/feature_corpus_*.mjs` file with a
+status. When something starts working, change its status from `limitation` to `supported` and
+update this file in the same change.
+
+---
+
+## 14. Known limitations
+
+- C++ is experimental; see [section 4](#c-experimental).
+- Only the first dimension of a VLA may be a runtime value.
+- No `_Complex`, inline `asm`, `setjmp`/`longjmp` or threads.
+- `-w`, `-Werror` and `-pedantic` have no effect.
+- `math.h` transcendental functions: about 12 significant digits.
+- Hello world programs are larger than they should be (about 6–17 KB).
+- Large files compile slowly (`stb_image.h`: about a quarter of a second).
+- Browser testing has covered Chrome only.
+- The runner is a Node/Bun script, not a native binary.
+- The lab is C only, compiles `main.c` only, and must be served from a site root.
