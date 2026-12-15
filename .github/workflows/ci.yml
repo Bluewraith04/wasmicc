@@ -14,6 +14,63 @@ permissions:
   contents: read
 
 jobs:
+  sanitizers:
+    name: Linux sanitizers (GCC ASan + UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ZIG_VERSION: 0.17.1
+      WASM_TOOLS_VERSION: 1.264.0
+      C_TESTSUITE_REF: 5c7275656d751de0e68b2d340a95b5681858ed07
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install wasm-tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          gh release download "v$WASM_TOOLS_VERSION" -R bytecodealliance/wasm-tools -p "*-x86_64-linux.tar.gz"
+          tar xzf wasm-tools-*.tar.gz
+          dirname "$(find "$PWD" -type f -name wasm-tools | head -1)" >> "$GITHUB_PATH"
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Cache c-testsuite
+        id: ctest-cache
+        uses: actions/cache@v4
+        with:
+          path: tests/fixtures/c-testsuite
+          key: c-testsuite-${{ env.C_TESTSUITE_REF }}
+
+      - name: Fetch c-testsuite
+        if: steps.ctest-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --filter=blob:none https://github.com/c-testsuite/c-testsuite tests/fixtures/c-testsuite
+          git -C tests/fixtures/c-testsuite checkout -q "$C_TESTSUITE_REF"
+
+      - name: Build compilers and the C library
+        run: |
+          xmake f -c -p linux -a x86_64 -m release --toolchain=gcc -y
+          xmake -y
+          node scripts/build_packs.mjs
+
+      - name: Compile every test program with a sanitized wasmicc++
+        run: node --no-warnings tests/sanitizer_tests.mjs
+
   build-and-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
